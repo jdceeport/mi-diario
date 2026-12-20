@@ -746,7 +746,8 @@ function anadeFotos(files, fechaSola) {
         var r = rr[0], meta = rr[1], id = uuid();
         MINI_LOCAL[id] = URL.createObjectURL(r.mini);
         E.fotos.push({ id: id, _nueva: true, _mini: r.mini, _grande: file, nombre: file.name, mime: file.type || mimeDe(file.name), ancho: r.ancho, alto: r.alto, tam: file.size });
-        if (meta.fecha) fechas.push(meta.fecha); else if (file.lastModified) fechas.push(new Date(file.lastModified));
+        var fv = meta.fecha || fechaDeNombre(file.name) || (file.lastModified && Date.now() - file.lastModified > 15 * 60000 ? new Date(file.lastModified) : null);
+        if (fv) fechas.push(fv);
         if (meta.lat != null && !gps) gps = meta;
         E.cambio = true; pintaFotosEditor();
       });
@@ -754,7 +755,7 @@ function anadeFotos(files, fechaSola) {
         var id = uuid();
         MINI_LOCAL[id] = URL.createObjectURL(r.mini);
         E.fotos.push({ id: id, _nueva: true, _mini: r.mini, _grande: r.grande, nombre: file.name, mime: r.grande.type || file.type, ancho: r.ancho, alto: r.alto, tam: r.grande.size });
-        if (r.exif.fecha) fechas.push(r.exif.fecha);
+        var fn0 = r.exif.fecha || fechaDeNombre(file.name); if (fn0) fechas.push(fn0);
         if (r.exif.lat != null && !gps) gps = r.exif;
         E.cambio = true; pintaFotosEditor();
       }).catch(function (er) { toast('⚠️ ' + file.name + ': ' + (er.message || er)); });
@@ -821,6 +822,16 @@ function prepararVideo(file) {
     v.onerror = cartel;
     v.src = u;
   });
+}
+/* 📅 Fecha sacada del nombre del archivo cuando no trae datos dentro (WhatsApp los quita):
+   VID-20261124-WA0001.mp4, IMG-20261124-WA0003.jpg (solo día → 12:00), VID_20250825_111943.mp4, PXL_20250825_111943123.jpg, Screenshot_20250825-111943… */
+function fechaDeNombre(n) {
+  var m = /(?:^|[^0-9])(20\d\d|19\d\d)(\d\d)(\d\d)(?:[_\- ]?(\d\d)(\d\d)(\d\d))?/.exec(String(n || ''));
+  if (!m) return null;
+  var y = +m[1], mo = +m[2], d = +m[3], h = m[4] != null ? +m[4] : 12, mi = m[5] != null ? +m[5] : 0, se = m[6] != null ? +m[6] : 0;
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59) return null;
+  var f = new Date(y, mo - 1, d, h, mi, se);
+  return f.getTime() > Date.now() + 86400000 ? null : f;
 }
 /* 🎬 Fecha y sitio de un vídeo MP4/MOV del móvil: caja «mvhd» (hora de grabación) y la ubicación ISO 6709
    («+39.4699-000.3763/», la ponen Android e iPhone). La caja «moov» suele estar al final: se busca saltando cajas. */
