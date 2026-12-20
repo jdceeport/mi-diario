@@ -256,8 +256,8 @@ function tarjeta(e, marcas) {
   (e.etiquetas || []).forEach(function (x) { meta.push('<span class="chip">' + esc(x) + '</span>'); });
   if (D.diarios.length > 1 && !D.diario && D.diarios[0] && e.diario_id !== D.diarios[0].id) { var di = diarioDe(e.diario_id); if (di) meta.push(esc(di.icono || '📔') + ' ' + esc(di.nombre)); }
   var mk = marcas || esc;
-  return '<div class="ent" data-id="' + e.id + '"><div class="dia"><div class="sem">' + SEM[d.getDay()] + '</div><div class="num">' + d.getDate() + '</div><div class="hora">' + horaDe(d) + '</div></div>' +
-    '<div class="cuerpo"><div class="t">' + (t ? mk(t) : '<span style="opacity:.5">(sin título)</span>') + '</div>' + (p ? '<div class="p">' + mk(p.slice(0, 400)) + '</div>' : '') +
+  return '<div class="ent" data-id="' + e.id + '"><div class="dia"><div class="sem">' + SEM[d.getDay()] + '</div><div class="num">' + d.getDate() + '</div><div class="hora">' + horaDe(d) + '</div><div class="dmes">' + MESES[d.getMonth()].slice(0, 3) + ' ' + d.getFullYear() + '</div></div>' +
+    '<div class="cuerpo"><button class="borrarE" title="Mandar a la papelera">🗑</button><div class="t">' + (t ? mk(t) : '<span style="opacity:.5">(sin título)</span>') + '</div>' + (p ? '<div class="p">' + mk(p.slice(0, 400)) + '</div>' : '') +
     (meta.length ? '<div class="meta">' + meta.join(' ') + '</div>' : '') + '</div>' +
     (f ? miniHtml(f, 'mini', '').replace('></div>', '>' + (fs.length > 1 ? '<span class="mas">+' + (fs.length - 1) + '</span>' : '') + '</div>') : '') + '</div>';
 }
@@ -278,6 +278,17 @@ function listaEntradas(cont, lista, conMes, marcas) {
   }
   cont.onclick = function (ev) {
     var t = ev.target.closest('.ent'); if (!t) return;
+    // 🗑 borrar rápido: primer toque → «¿Borrar?», segundo toque → a la papelera
+    var bb = ev.target.closest('.borrarE');
+    if (bb) {
+      if (!bb.classList.contains('confirma')) {
+        cont.querySelectorAll('.borrarE.confirma').forEach(function (x) { x.classList.remove('confirma'); x.textContent = '🗑'; });
+        bb.classList.add('confirma'); bb.textContent = '¿Borrar?';
+        clearTimeout(bb._t); bb._t = setTimeout(function () { bb.classList.remove('confirma'); bb.textContent = '🗑'; }, 4000);
+      } else borrarRapido(t);
+      return;
+    }
+    var conf = cont.querySelector('.borrarE.confirma'); if (conf) { conf.classList.remove('confirma'); conf.textContent = '🗑'; return; }
     // Tocar la foto de la tarjeta abre directamente el visor a pantalla completa (← → para pasar fotos)
     if (ev.target.closest('.mini')) { var fs = D.fotos[t.dataset.id] || []; if (fs.length) { abrirVisor(fs, 0, t.dataset.id); return; } }
     leer(t.dataset.id);
@@ -993,6 +1004,17 @@ function guardar(cerrar) {
     ed.guardando = false;
     if ($('eG')) { $('eG').disabled = false; $('eEst').textContent = '⚠️ No se ha guardado: ' + (er.message || er); }
     toast('⚠️ No se ha guardado. Tu texto sigue aquí; prueba otra vez.', 5000);
+  });
+}
+function borrarRapido(card) {
+  var id = card.dataset.id;
+  card.style.opacity = '.4';
+  SBC.from('diario_entradas').update({ borrada: new Date().toISOString() }).eq('id', id).then(function (r) {
+    if (r.error) { card.style.opacity = ''; toast('⚠️ ' + r.error.message); return; }
+    var e = D.porId[id]; if (e) e.borrada = new Date().toISOString();
+    D.entradas = D.entradas.filter(function (x) { return x.id !== id; });
+    card.remove();   // sin repintar la lista: te quedas donde estabas
+    toast('🗑️ A la papelera (Ajustes › Papelera para recuperarla)', 4000);
   });
 }
 function aPapelera(id) {
