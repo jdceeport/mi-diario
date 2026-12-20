@@ -256,7 +256,7 @@ function tarjeta(e, marcas) {
   (e.etiquetas || []).forEach(function (x) { meta.push('<span class="chip">' + esc(x) + '</span>'); });
   if (D.diarios.length > 1 && !D.diario && D.diarios[0] && e.diario_id !== D.diarios[0].id) { var di = diarioDe(e.diario_id); if (di) meta.push(esc(di.icono || '📔') + ' ' + esc(di.nombre)); }
   var mk = marcas || esc;
-  return '<div class="ent" data-id="' + e.id + '"><div class="dia"><div class="sem">' + SEM[d.getDay()] + '</div><div class="num">' + d.getDate() + '</div><div class="hora">' + horaDe(d) + '</div><div class="dmes">' + MESES[d.getMonth()].slice(0, 3) + ' ' + d.getFullYear() + '</div></div>' +
+  return '<div class="ent" data-id="' + e.id + '"><div class="dia"><div class="sem">' + SEM[d.getDay()] + '</div><div class="num">' + d.getDate() + '</div><div class="hora">' + horaDe(d) + '</div><div class="dmes">' + MESES[d.getMonth()].slice(0, 3) + ' ' + d.getFullYear() + '</div>' + (e.num ? '<div class="ref">D-' + e.num + '</div>' : '') + '</div>' +
     '<div class="cuerpo"><button class="borrarE" title="Mandar a la papelera">🗑</button><div class="t">' + (t ? mk(t) : '<span style="opacity:.5">(sin título)</span>') + '</div>' + (p ? '<div class="p">' + mk(p.slice(0, 400)) + '</div>' : '') +
     (meta.length ? '<div class="meta">' + meta.join(' ') + '</div>' : '') + '</div>' +
     (f ? miniHtml(f, 'mini', '').replace('></div>', '>' + (fs.length > 1 ? '<span class="mas">+' + (fs.length - 1) + '</span>' : '') + '</div>') : '') + '</div>';
@@ -458,7 +458,10 @@ function trozosBusqueda(q) {
 }
 function buscar(q) {
   var b = trozosBusqueda(q), todos = b.frases.concat(b.palabras);
-  if (!todos.length) return { todas: [], alguna: [], b: b };
+  // 🔖 referencia de una entrada: «D-214», «d214» o «214» la ponen la primera
+  var mRef = String(q || '').trim().match(/^(?:d\s*-?\s*)?(\d{1,7})$/i), eRef = null;
+  if (mRef) eRef = visibles().filter(function (e) { return e.num === +mRef[1]; })[0] || null;
+  if (!todos.length) return { todas: eRef ? [eRef] : [], alguna: [], b: b };
   var todas = [], alguna = [];
   visibles().forEach(function (e) {
     var tit = norm(e.titulo), txt = norm(plano(e)), extra = norm((e.etiquetas || []).join(' ') + ' ' + (e.personas || []).join(' ') + ' ' + (e.lugar || ''));
@@ -472,7 +475,9 @@ function buscar(q) {
     if (n === todos.length) todas.push(r); else if (b.frases.every(function (f) { return todo.indexOf(f) >= 0; })) alguna.push(r);
   });
   function ord(a, c) { return c.pts - a.pts || (a.e.fecha < c.e.fecha ? 1 : -1); }
-  return { todas: todas.sort(ord).map(function (r) { return r.e; }), alguna: alguna.sort(ord).map(function (r) { return r.e; }), b: b };
+  var rT = todas.sort(ord).map(function (r) { return r.e; }), rA = alguna.sort(ord).map(function (r) { return r.e; });
+  if (eRef) { rT = [eRef].concat(rT.filter(function (e) { return e !== eRef; })); rA = rA.filter(function (e) { return e !== eRef; }); }
+  return { todas: rT, alguna: rA, b: b };
 }
 function marcador(b) {
   var ws = b.frases.concat(b.palabras).filter(Boolean);
@@ -553,7 +558,7 @@ function leer(id) {
     '<button class="ic" id="lAnt" title="Más nueva"' + (pos <= 0 ? ' disabled style="opacity:.3"' : '') + '>‹</button><button class="ic" id="lSig" title="Más antigua"' + (pos < 0 || pos >= lista.length - 1 ? ' disabled style="opacity:.3"' : '') + '>›</button>' +
     '<span class="esp"></span><button class="ic" id="lFav" title="Favorita">' + (e.favorita ? '⭐' : '☆') + '</button><button class="ic" id="lCop" title="Copiar enlace (solo para ti)">🔗</button><button class="ic" id="lCompartir" title="Compartir con un enlace público">📤</button><button class="btn" id="lEdit">✏️ Editar</button></div>' +
     '<div class="hojaCuerpo"><div class="lectura"><div class="cuando"><span class="cap">' + fechaLarga(d) + ' · ' + horaDe(d) + '</span>' +
-    (e.animo ? '<span>' + ANIMOS[e.animo - 1] + '</span>' : '') + (e.lugar ? '<span>📍 ' + esc(e.lugar) + '</span>' : '') + (e.tiempo && e.tiempo.max != null ? '<span title="' + esc(tiempoNombre(e.tiempo)) + '">' + tiempoTxt(e.tiempo) + '</span>' : '') + (di && D.diarios.length > 1 ? '<span>' + esc((di.icono || '') + ' ' + di.nombre) + '</span>' : '') + '</div>' +
+    (e.animo ? '<span>' + ANIMOS[e.animo - 1] + '</span>' : '') + (e.lugar ? '<span>📍 ' + esc(e.lugar) + '</span>' : '') + (e.tiempo && e.tiempo.max != null ? '<span title="' + esc(tiempoNombre(e.tiempo)) + '">' + tiempoTxt(e.tiempo) + '</span>' : '') + (di && D.diarios.length > 1 ? '<span>' + esc((di.icono || '') + ' ' + di.nombre) + '</span>' : '') + (e.num ? '<span class="refE" id="lRef" title="Referencia de la entrada (toca para copiarla)">D-' + e.num + '</span>' : '') + '</div>' +
     (e.titulo ? '<h1 class="tl">' + esc(e.titulo) + '</h1>' : '') +
     (fs.length ? '<div class="fotosL' + (fs.length === 1 ? ' una' : '') + '">' + fs.map(function (f, i) { return miniHtml(f, '', ' data-i="' + i + '"'); }).join('') + '</div>' : '') +
     audiosHtml(id) +
@@ -590,6 +595,7 @@ function leer(id) {
     e.favorita = !e.favorita; this.textContent = e.favorita ? '⭐' : '☆';
     SBC.from('diario_entradas').update({ favorita: e.favorita }).eq('id', id).then(function (r) { if (r.error) toast('⚠️ ' + r.error.message); });
   };
+  if ($('lRef')) $('lRef').onclick = function () { var x = 'D-' + e.num; (navigator.clipboard ? navigator.clipboard.writeText(x) : Promise.reject()).then(function () { toast('📋 ' + x + ' copiada'); }, function () {}); };
   $('lCop').onclick = function () { var u = location.origin + location.pathname + '?e=' + id; (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(function () { toast('🔗 Enlace copiado'); }, function () { prompt('Enlace:', u); }); };
   var otras = D.entradas.filter(function (x) { return x !== e && claveDia(x.fecha) === claveDia(e.fecha); });
   if (otras.length) {
