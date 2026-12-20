@@ -742,11 +742,12 @@ function anadeFotos(files, fechaSola) {
   var original = !!D.config.fotos_original, fechas = [], gps = null;
   files.reduce(function (p, file) {
     return p.then(function () {
-      if (esVideo(file)) return prepararVideo(file).then(function (r) {   // 🎬 el vídeo va tal cual a Drive; aquí solo su miniatura
-        var id = uuid();
+      if (esVideo(file)) return Promise.all([prepararVideo(file), leeMetaVideo(file)]).then(function (rr) {   // 🎬 el vídeo va tal cual a Drive; aquí solo su miniatura
+        var r = rr[0], meta = rr[1], id = uuid();
         MINI_LOCAL[id] = URL.createObjectURL(r.mini);
         E.fotos.push({ id: id, _nueva: true, _mini: r.mini, _grande: file, nombre: file.name, mime: file.type || mimeDe(file.name), ancho: r.ancho, alto: r.alto, tam: file.size });
-        if (file.lastModified) fechas.push(new Date(file.lastModified));
+        if (meta.fecha) fechas.push(meta.fecha); else if (file.lastModified) fechas.push(new Date(file.lastModified));
+        if (meta.lat != null && !gps) gps = meta;
         E.cambio = true; pintaFotosEditor();
       });
       return prepararFoto(file, original).then(function (r) {
@@ -762,8 +763,12 @@ function anadeFotos(files, fechaSola) {
     $('eEst').textContent = 'Listo: se guarda al pulsar Guardar';
     if (gps && E && E.e.lat == null) { E.e.lat = gps.lat; E.e.lng = gps.lng; ponLugarDe(gps.lat, gps.lng, true); }
     if (fechas.length && E) {
-      fechas.sort(); var f = fechas[0], act = new Date(E.e.fecha);
-      if (fechaSola) { var li0 = aLocalInput(f.toISOString()); $('eF').value = li0.f; $('eH').value = li0.h; E.cambio = true; }
+      fechas.sort(function (a, b) { return a - b; }); var f = fechas[0], act = new Date(E.e.fecha);
+      // 📅 Si aún no has tocado la fecha (entrada nueva), se pone sola la de la foto/vídeo más antiguo; si ya la tocaste, solo se sugiere
+      if (fechaSola || !E.fechaTocada) {
+        var li0 = aLocalInput(f.toISOString()); $('eF').value = li0.f; $('eH').value = li0.h; E.cambio = true; E.fechaTocada = true;
+        if (!fechaSola) toast('📅 Fecha de la foto: ' + f.toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' }));
+      }
       else if (claveDia(f) !== claveDia(act) || Math.abs(f - act) > 3 * 3600000) {
         $('eSug').innerHTML = '<div class="pend" style="margin:0 0 10px">📷 La foto es del ' + f.toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' }) + '.<button class="btn sec" id="eUsaF">Usar esa fecha</button></div>';
         $('eUsaF').onclick = function () { var li = aLocalInput(f.toISOString()); $('eF').value = li.f; $('eH').value = li.h; E.cambio = true; $('eSug').innerHTML = ''; };
@@ -816,6 +821,37 @@ function prepararVideo(file) {
     v.onerror = cartel;
     v.src = u;
   });
+}
+/* 🎬 Fecha y sitio de un vídeo MP4/MOV del móvil: caja «mvhd» (hora de grabación) y la ubicación ISO 6709
+   («+39.4699-000.3763/», la ponen Android e iPhone). La caja «moov» suele estar al final: se busca saltando cajas. */
+function leeMetaVideo(file) {
+  var out = {};
+  function cab(pos) {
+    return file.slice(pos, pos + 16).arrayBuffer().then(function (b) {
+      if (b.byteLength < 8) return null; var v = new DataView(b), tam = v.getUint32(0), tipo = String.fromCharCode(v.getUint8(4), v.getUint8(5), v.getUint8(6), v.getUint8(7));
+      if (tam === 1 && b.byteLength >= 16) tam = v.getUint32(8) * 4294967296 + v.getUint32(12); else if (tam === 0) tam = file.size - pos;
+      return { tam: tam, tipo: tipo };
+    });
+  }
+  function busca(pos, n) {
+    if (pos >= file.size || n > 60) return Promise.resolve(null);
+    return cab(pos).then(function (c) { if (!c || c.tam < 8) return null; if (c.tipo === 'moov') return { pos: pos, tam: c.tam }; return busca(pos + c.tam, n + 1); });
+  }
+  return busca(0, 0).then(function (m) {
+    if (!m || m.tam > 12 * 1048576) return out;
+    return file.slice(m.pos, m.pos + m.tam).arrayBuffer().then(function (b) {
+      var u = new Uint8Array(b), v = new DataView(b), txt = '';
+      for (var i = 0; i < u.length; i++) txt += String.fromCharCode(u[i]);
+      var k = txt.indexOf('mvhd');
+      if (k > 0 && k + 20 < u.length) {
+        var ver = u[k + 4], seg = ver === 1 ? v.getUint32(k + 8) * 4294967296 + v.getUint32(k + 12) : v.getUint32(k + 8);
+        if (seg > 2082844800 + 86400 * 365 * 10) out.fecha = new Date((seg - 2082844800) * 1000);   // segundos desde 1904
+      }
+      var g = /([+-]\d{1,2}\.\d{2,})([+-]\d{1,3}\.\d{2,})/.exec(txt);
+      if (g) { var la = parseFloat(g[1]), lo = parseFloat(g[2]); if (Math.abs(la) <= 90 && Math.abs(lo) <= 180 && (la || lo)) { out.lat = la; out.lng = lo; } }
+      return out;
+    });
+  }).catch(function () { return out; });
 }
 /* Lee de la foto (JPEG) la fecha en que se hizo y el GPS, si los tiene */
 function leeExif(file) {
