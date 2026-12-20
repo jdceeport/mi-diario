@@ -26,6 +26,18 @@ function claveDia(d) { d = new Date(d); return d.getFullYear() + '-' + dos(d.get
 function horaDe(d) { d = new Date(d); return d.getHours() + ':' + dos(d.getMinutes()); }
 function fechaLarga(d) { d = new Date(d); return SEM_L[d.getDay()] + ', ' + d.getDate() + ' de ' + MESES[d.getMonth()] + ' de ' + d.getFullYear(); }
 function norm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+/* 🔖 Copiar la referencia de una entrada (D-123), como el código de las tareas: va antes que el resto de clics y no abre la entrada */
+function copiaTxt(txt, msg) {
+  var ok = function () { toast(msg || '📋 Copiado: ' + txt); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, function () { copiaVieja(txt); ok(); });
+  else { copiaVieja(txt); ok(); }
+}
+function copiaVieja(txt) { var ta = document.createElement('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) { } ta.remove(); }
+document.addEventListener('click', function (ev) {
+  var el = ev.target.closest && ev.target.closest('[data-ref]'); if (!el) return;
+  ev.preventDefault(); ev.stopPropagation();
+  copiaTxt('D-' + el.dataset.ref);
+}, true);
 function toast(msg, ms) { var t = $('toast'); t.textContent = msg; t.classList.add('ver'); clearTimeout(t._t); t._t = setTimeout(function () { t.classList.remove('ver'); }, ms || 2600); }
 function plano(e) {
   if (e._plano == null || e._planoDe !== e.texto) {
@@ -256,7 +268,7 @@ function tarjeta(e, marcas) {
   (e.etiquetas || []).forEach(function (x) { meta.push('<span class="chip">' + esc(x) + '</span>'); });
   if (D.diarios.length > 1 && !D.diario && D.diarios[0] && e.diario_id !== D.diarios[0].id) { var di = diarioDe(e.diario_id); if (di) meta.push(esc(di.icono || '📔') + ' ' + esc(di.nombre)); }
   var mk = marcas || esc;
-  return '<div class="ent" data-id="' + e.id + '"><div class="dia"><div class="sem">' + SEM[d.getDay()] + '</div><div class="num">' + d.getDate() + '</div><div class="hora">' + horaDe(d) + '</div><div class="dmes">' + MESES[d.getMonth()].slice(0, 3) + ' ' + d.getFullYear() + '</div>' + (e.num ? '<div class="ref">D-' + e.num + '</div>' : '') + '</div>' +
+  return '<div class="ent" data-id="' + e.id + '"><div class="dia"><div class="sem">' + SEM[d.getDay()] + '</div><div class="num">' + d.getDate() + '</div><div class="hora">' + horaDe(d) + '</div><div class="dmes">' + MESES[d.getMonth()].slice(0, 3) + ' ' + d.getFullYear() + '</div>' + (e.num ? '<button class="ref" data-ref="' + e.num + '" title="Copiar la referencia (para pedírselo a Claude, un correo…)">D-' + e.num + '</button>' : '') + '</div>' +
     '<div class="cuerpo"><button class="borrarE" title="Mandar a la papelera">🗑</button><div class="t">' + (t ? mk(t) : '<span style="opacity:.5">(sin título)</span>') + '</div>' + (p ? '<div class="p">' + mk(p.slice(0, 400)) + '</div>' : '') +
     (meta.length ? '<div class="meta">' + meta.join(' ') + '</div>' : '') + '</div>' +
     (f ? miniHtml(f, 'mini', '').replace('></div>', '>' + (fs.length > 1 ? '<span class="mas">+' + (fs.length - 1) + '</span>' : '') + '</div>') : '') + '</div>';
@@ -461,7 +473,8 @@ function buscar(q) {
   // 🔖 referencia de una entrada: «D-214», «d214» o «214» la ponen la primera
   var mRef = String(q || '').trim().match(/^(?:d\s*-?\s*)?(\d{1,7})$/i), eRef = null;
   if (mRef) eRef = visibles().filter(function (e) { return e.num === +mRef[1]; })[0] || null;
-  if (!todos.length) return { todas: eRef ? [eRef] : [], alguna: [], b: b };
+  var pap = mRef && !eRef && (D.todas || []).some(function (e) { return e.num === +mRef[1] && e.borrada; }) ? +mRef[1] : 0;
+  if (!todos.length) return { todas: eRef ? [eRef] : [], alguna: [], b: b, papelera: pap };
   var todas = [], alguna = [];
   visibles().forEach(function (e) {
     var tit = norm(e.titulo), txt = norm(plano(e)), extra = norm((e.etiquetas || []).join(' ') + ' ' + (e.personas || []).join(' ') + ' ' + (e.lugar || ''));
@@ -477,7 +490,7 @@ function buscar(q) {
   function ord(a, c) { return c.pts - a.pts || (a.e.fecha < c.e.fecha ? 1 : -1); }
   var rT = todas.sort(ord).map(function (r) { return r.e; }), rA = alguna.sort(ord).map(function (r) { return r.e; });
   if (eRef) { rT = [eRef].concat(rT.filter(function (e) { return e !== eRef; })); rA = rA.filter(function (e) { return e !== eRef; }); }
-  return { todas: rT, alguna: rA, b: b };
+  return { todas: rT, alguna: rA, b: b, papelera: pap };
 }
 function marcador(b) {
   var ws = b.frases.concat(b.palabras).filter(Boolean);
@@ -507,7 +520,8 @@ function vBuscar() {
     var res = buscar(D.q), mk = marcador(res.b);
     r.innerHTML = (res.todas.length ? '<div class="grupoB">Con todas las palabras · ' + res.todas.length + '</div><div id="rT"></div>' : '') +
       (res.alguna.length ? '<div class="grupoB">Solo con alguna · ' + res.alguna.length + '</div><div id="rA"></div>' : '') +
-      (!res.todas.length && !res.alguna.length ? '<div class="vacio">Nada encontrado.</div>' : '');
+      (res.papelera ? '<div class="vacio">🗑 La D-' + res.papelera + ' está en la papelera.</div>' : '') +
+      (!res.todas.length && !res.alguna.length && !res.papelera ? '<div class="vacio">Nada encontrado.</div>' : '');
     if (res.todas.length) listaEntradas($('rT'), res.todas, false, mk);
     if (res.alguna.length) listaEntradas($('rA'), res.alguna, false, mk);
   }
@@ -558,7 +572,7 @@ function leer(id) {
     '<button class="ic" id="lAnt" title="Más nueva"' + (pos <= 0 ? ' disabled style="opacity:.3"' : '') + '>‹</button><button class="ic" id="lSig" title="Más antigua"' + (pos < 0 || pos >= lista.length - 1 ? ' disabled style="opacity:.3"' : '') + '>›</button>' +
     '<span class="esp"></span><button class="ic" id="lFav" title="Favorita">' + (e.favorita ? '⭐' : '☆') + '</button><button class="ic" id="lCop" title="Copiar enlace (solo para ti)">🔗</button><button class="ic" id="lCompartir" title="Compartir con un enlace público">📤</button><button class="btn" id="lEdit">✏️ Editar</button></div>' +
     '<div class="hojaCuerpo"><div class="lectura"><div class="cuando"><span class="cap">' + fechaLarga(d) + ' · ' + horaDe(d) + '</span>' +
-    (e.animo ? '<span>' + ANIMOS[e.animo - 1] + '</span>' : '') + (e.lugar ? '<span>📍 ' + esc(e.lugar) + '</span>' : '') + (e.tiempo && e.tiempo.max != null ? '<span title="' + esc(tiempoNombre(e.tiempo)) + '">' + tiempoTxt(e.tiempo) + '</span>' : '') + (di && D.diarios.length > 1 ? '<span>' + esc((di.icono || '') + ' ' + di.nombre) + '</span>' : '') + (e.num ? '<span class="refE" id="lRef" title="Referencia de la entrada (toca para copiarla)">D-' + e.num + '</span>' : '') + '</div>' +
+    (e.animo ? '<span>' + ANIMOS[e.animo - 1] + '</span>' : '') + (e.lugar ? '<span>📍 ' + esc(e.lugar) + '</span>' : '') + (e.tiempo && e.tiempo.max != null ? '<span title="' + esc(tiempoNombre(e.tiempo)) + '">' + tiempoTxt(e.tiempo) + '</span>' : '') + (di && D.diarios.length > 1 ? '<span>' + esc((di.icono || '') + ' ' + di.nombre) + '</span>' : '') + (e.num ? '<button class="refE" data-ref="' + e.num + '" title="Copiar la referencia (para pedírselo a Claude, un correo…)">D-' + e.num + '</button>' : '') + '</div>' +
     (e.titulo ? '<h1 class="tl">' + esc(e.titulo) + '</h1>' : '') +
     (fs.length ? '<div class="fotosL' + (fs.length === 1 ? ' una' : '') + '">' + fs.map(function (f, i) { return miniHtml(f, '', ' data-i="' + i + '"'); }).join('') + '</div>' : '') +
     audiosHtml(id) +
@@ -595,7 +609,6 @@ function leer(id) {
     e.favorita = !e.favorita; this.textContent = e.favorita ? '⭐' : '☆';
     SBC.from('diario_entradas').update({ favorita: e.favorita }).eq('id', id).then(function (r) { if (r.error) toast('⚠️ ' + r.error.message); });
   };
-  if ($('lRef')) $('lRef').onclick = function () { var x = 'D-' + e.num; (navigator.clipboard ? navigator.clipboard.writeText(x) : Promise.reject()).then(function () { toast('📋 ' + x + ' copiada'); }, function () {}); };
   $('lCop').onclick = function () { var u = location.origin + location.pathname + '?e=' + id; (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(function () { toast('🔗 Enlace copiado'); }, function () { prompt('Enlace:', u); }); };
   var otras = D.entradas.filter(function (x) { return x !== e && claveDia(x.fecha) === claveDia(e.fecha); });
   if (otras.length) {
