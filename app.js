@@ -78,7 +78,7 @@ var ICONO_G = '<svg viewBox="0 0 48 48" width="20" height="20"><path fill="#FFC1
 function pantallaEntrar() {
   var e = $('entrada'); e.style.display = ''; $('app').style.display = 'none';
   e.innerHTML = '<div style="font-size:64px">📔</div><h1>Mi Diario</h1><p>Entra con tu cuenta de Google.</p><button class="google" id="bG">' + ICONO_G + 'Entrar con Google</button>';
-  $('bG').onclick = function () { SBC.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } }); };
+  $('bG').onclick = entrarGoogle;
 }
 function pantallaSinAcceso(email) {
   var e = $('entrada'); e.style.display = '';
@@ -1348,23 +1348,48 @@ function subeVideo(x) {
 }
 
 /* ===================== Candado ===================== */
-function hashPin(pin, sal) {
-  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(sal + '|' + pin)).then(function (b) { return Array.prototype.map.call(new Uint8Array(b), function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); });
-}
+/* 🔒 Contraseña: la guarda y la comprueba Supabase (tabla «seguridad», que la web no puede leer; funciones mt_diario_pin_*).
+   5 fallos seguidos = hay que volver a entrar con Google. Recién entrado con Google (10 min) no se pide y se puede poner otra
+   sin saber la antigua. En D.config.pin solo queda una marca de que hay contraseña. */
+function entrarGoogle() { return SBC.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } }); }
 function pedirCandado(abrir) {
-  var pin = D.config.pin;
-  if (!pin || !pin.hash) { abrir(); return; }
-  var c = $('candado'); c.style.display = '';
-  c.innerHTML = '<div class="logoG">📔</div><h1>Mi Diario</h1><form id="fPin"><label for="iPin">Contraseña</label><input id="iPin" type="password" autocomplete="current-password" inputmode="' + (/^\d+$/.test(pin.tipo || '') ? 'numeric' : 'text') + '"><button>🔓 Desbloquear diario</button><div class="err" id="pinErr"></div></form>';
-  var i = $('iPin'); setTimeout(function () { i.focus(); }, 50);
-  $('fPin').onsubmit = function (ev) {
-    ev.preventDefault();
-    hashPin(i.value, pin.sal).then(function (h) {
-      if (h === pin.hash) { c.style.display = 'none'; c.innerHTML = ''; abrir(); }
-      else { $('pinErr').textContent = 'Contraseña incorrecta'; i.value = ''; i.focus(); }
-    });
-  };
+  var c = $('candado'), cab = '<div class="logoG">📔</div><h1>Mi Diario</h1>';
+  if (!D.config.pin) { abrir(); return; }
+  function abre() { c.style.display = 'none'; c.innerHTML = ''; abrir(); }
+  function fallo() {
+    c.innerHTML = cab + '<p>No he podido comprobar la contraseña. Mira si tienes conexión.</p><button id="pinRe">Reintentar</button>';
+    $('pinRe').onclick = function () { pedirCandado(abrir); };
+  }
+  function bloqueado() {
+    c.innerHTML = '<div class="logoG">🔒</div><h1>Demasiados intentos</h1><p>Por seguridad, vuelve a entrar con tu cuenta de Google.</p><button id="pinG">Entrar con Google</button>';
+    $('pinG').onclick = entrarGoogle;
+  }
+  c.style.display = ''; c.innerHTML = cab + '<p>Un momento…</p>';
+  SBC.rpc('mt_diario_pin_estado').then(function (r) {
+    var e = r.data;
+    if (r.error || !e) { fallo(); return; }
+    if (!e.definido) { delete D.config.pin; abre(); return; }
+    if (e.reciente) { SBC.rpc('mt_diario_pin_google').then(abre, abre); return; }
+    if (e.bloqueado) { bloqueado(); return; }
+    c.innerHTML = cab + '<form id="fPin"><label for="iPin">Contraseña</label><input id="iPin" type="password" autocomplete="current-password" inputmode="' + (e.numerica ? 'numeric' : 'text') + '"><button id="pinOk">🔓 Desbloquear diario</button><div class="err" id="pinErr"></div></form>' +
+      '<button class="olvido" id="pinOlv">¿La has olvidado? Entrar con Google</button>';
+    var i = $('iPin'); setTimeout(function () { i.focus(); }, 50);
+    $('pinOlv').onclick = entrarGoogle;
+    $('fPin').onsubmit = function (ev) {
+      ev.preventDefault(); if (!i.value || $('pinOk').disabled) return;
+      $('pinOk').disabled = true; $('pinErr').textContent = '';
+      SBC.rpc('mt_diario_pin_comprobar', { p_pin: i.value }).then(function (x) {
+        var res = x.error ? '' : String(x.data);
+        if (res === 'ok') { abre(); return; }
+        if (res === 'bloqueado') { bloqueado(); return; }
+        $('pinOk').disabled = false;
+        if (!res) { $('pinErr').textContent = 'No he podido comprobarla. Mira si tienes conexión.'; return; }
+        $('pinErr').textContent = pinMal(res); i.value = ''; i.focus();
+      }, function () { $('pinOk').disabled = false; $('pinErr').textContent = 'No he podido comprobarla. Mira si tienes conexión.'; });
+    };
+  }, fallo);
 }
+function pinMal(res) { var n = +res.slice(4); return 'Contraseña incorrecta. Te ' + (n === 1 ? 'queda 1 intento.' : 'quedan ' + n + ' intentos.'); }
 
 /* ===================== Ajustes ===================== */
 function vAjustes() {
@@ -1373,8 +1398,8 @@ function vAjustes() {
     '<div class="panel"><h3>📚 Diarios</h3><p>Puedes tener varios (por ejemplo «Personal», «Viajes», «Hijos»). Arriba eliges cuál ver.</p><div id="aDiarios"></div>' +
     '<div class="fila"><input type="text" id="aDIc" value="📔" style="width:52px;text-align:center"><input type="text" id="aDNom" placeholder="Nombre del diario nuevo"><button class="btn" id="aDAdd">＋ Añadir</button></div></div>' +
     '<div class="panel"><h3>🔒 Contraseña</h3><p>' + (D.config.pin ? 'El diario pide contraseña al abrirlo y al volver tras ' + (D.config.bloqueo_min == null ? 5 : D.config.bloqueo_min) + ' min sin usarlo.' : 'Ahora no pide contraseña.') +
-    ' Es un candado de la app: quien entre con tu cuenta de Google en Supabase sigue pudiendo ver los datos.</p>' +
-    '<div class="fila"><input type="password" id="aPin1" placeholder="Contraseña nueva"><input type="password" id="aPin2" placeholder="Repítela"><button class="btn" id="aPinG">Guardar</button>' + (D.config.pin ? '<button class="btn mal" id="aPinQ">Quitar</button>' : '') + '</div>' +
+    ' A los 5 fallos seguidos hay que volver a entrar con Google. Si la olvidas: entra de nuevo con Google y, en los 10 minutos siguientes, pon otra o quítala sin escribir la actual. Es un candado de la app: no cifra lo que escribes.</p>' +
+    '<div class="fila">' + (D.config.pin ? '<input type="password" id="aPin0" placeholder="Contraseña actual" autocomplete="current-password">' : '') + '<input type="password" id="aPin1" placeholder="Contraseña nueva"><input type="password" id="aPin2" placeholder="Repítela"><button class="btn" id="aPinG">Guardar</button>' + (D.config.pin ? '<button class="btn mal" id="aPinQ">Quitar</button>' : '') + '</div>' +
     '<div class="fila">Bloquear tras <input type="number" id="aMin" min="0" max="120" style="width:70px" value="' + (D.config.bloqueo_min == null ? 5 : D.config.bloqueo_min) + '"> minutos sin usarla</div></div>' +
     '<div class="panel"><h3>📋 Plantillas</h3><p>Textos que puedes meter de un toque al escribir (botón 📋 del editor). Ej.: «Tres cosas buenas de hoy».</p><div id="aPl"></div><button class="btn sec" id="aPlAdd">＋ Nueva plantilla</button></div>' +
     '<div class="panel"><h3>🖼️ Fotos</h3><p>Las originales se guardan en tu Google Drive (carpeta «Mi Diario › Fotos › año»), y aquí solo una miniatura.</p>' +
@@ -1416,10 +1441,19 @@ function vAjustes() {
     var a = $('aPin1').value, b = $('aPin2').value;
     if (a.length < 4) { toast('Mínimo 4 caracteres'); return; }
     if (a !== b) { toast('No coinciden'); return; }
-    var sal = uuid();
-    hashPin(a, sal).then(function (h) { return ponConfig('pin', { sal: sal, hash: h, tipo: /^\d+$/.test(a) ? '1' : 'a' }); }).then(function () { toast('🔒 Contraseña puesta'); ir('ajustes', true); });
+    SBC.rpc('mt_diario_pin_poner', { p_nuevo: a, p_actual: $('aPin0') ? $('aPin0').value : null }).then(function (r) {
+      if (!pinHecho(r)) return;
+      D.config.pin = { hash: 'supabase' }; toast('🔒 Contraseña puesta'); ir('ajustes', true);
+    });
   };
-  if ($('aPinQ')) $('aPinQ').onclick = function () { if (confirm('¿Quitar la contraseña?')) SBC.from('diario_config').delete().eq('clave', 'pin').then(function () { delete D.config.pin; toast('🔓 Sin contraseña'); ir('ajustes', true); }); };
+  function pinHecho(r) {
+    var res = r.error ? '' : String(r.data);
+    if (res === 'ok') return true;
+    if (res === 'bloqueado') { $('app').style.display = 'none'; pedirCandado(function () { $('app').style.display = ''; }); }
+    else toast('⚠️ ' + (r.error ? r.error.message : $('aPin0') && !$('aPin0').value ? 'Escribe también la contraseña actual' : pinMal(res)), 4000);
+    return false;
+  }
+  if ($('aPinQ')) $('aPinQ').onclick = function () { if (confirm('¿Quitar la contraseña?')) SBC.rpc('mt_diario_pin_quitar', { p_actual: $('aPin0').value }).then(function (r) { if (!pinHecho(r)) return; delete D.config.pin; toast('🔓 Sin contraseña'); ir('ajustes', true); }); };
   $('aMin').onchange = function () { ponConfig('bloqueo_min', Math.max(0, +this.value || 0)); toast('✅ Guardado'); };
   // plantillas
   function pintaPl() {
