@@ -241,7 +241,7 @@ mark { background: #ffe58a; color: inherit; border-radius: 2px; padding: 0 1px; 
   .datosE label { margin-top: 8px; }
   .fotosE .f, .fotosE .add { width: 88px; height: 88px; }
   .herr { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .herr button { flex: none; }
+  .herr button { flex: none; } .herr #bVoz, .herr [data-x="fotos"] { order: -1; }   /* en el móvil la barra va en una línea que se desliza: el dictado y las fotos, delante para que se vean */
   .hojaPie .esp { display: none; }
   .texto { min-height: 160px; }
   .galeria { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
