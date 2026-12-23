@@ -790,18 +790,20 @@ function panelMejora(modo, html, rango) {
   p.className = 'mej'; p.id = 'eMejP';
   p.innerHTML = '<div class="hojaCab"><b>' + MEJORAS[modo][0] + ' ' + MEJORAS[modo][1] + '</b><span class="esp"></span><small>' + (rango ? 'Solo lo seleccionado' : 'Todo el texto') + '</small></div>' +
     '<div class="mejC"><section class="mejN"><h4>Propuesta</h4><div class="lectura" id="mjN"></div></section><section><h4>Tu texto</h4><div class="lectura" id="mjV"></div></section></div>' +
-    '<div class="hojaPie"><small>Solo se manda el texto a Gemini</small><span class="esp"></span><button class="btn sec" id="mjNo">Dejar el mío</button><button class="btn sec" id="mjOtra">🔄 Otra versión</button><button class="btn" id="mjSi">✅ Usar este</button></div>';
+    '<div class="hojaPie"><small id="mjI">Solo se manda el texto a Gemini</small><span class="esp"></span><button class="btn sec" id="mjNo">Dejar el mío</button><button class="btn sec" id="mjOtra">🔄 Otra versión</button><button class="btn" id="mjSi">✅ Usar este</button></div>';
   hoja.appendChild(p);
   if (document.activeElement) document.activeElement.blur();   // que no se siga escribiendo debajo
   $('mjV').innerHTML = html;
+  function seg(ms) { return (ms / 1000).toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' s'; }
   function pide() {
     var yo = ++turno; $('mjSi').disabled = $('mjOtra').disabled = true;
-    $('mjN').innerHTML = '<p class="mejE">⏳ Pensando… suele tardar unos segundos</p>';
+    $('mjN').innerHTML = '<p class="mejE">⏳ Pensando… <span id="mjT"></span></p>';
+    var ini = Date.now(), reloj = setInterval(function () { var t = $('mjT'); if (!t || yo !== turno) { clearInterval(reloj); return; } t.textContent = Math.round((Date.now() - ini) / 1000) + ' s'; }, 1000);
     ayudante([{ accion: 'diarioMejorar', modo: modo, texto: html, anterior: propuesta }]).then(function (r) {
       var t = limpiaHtml(r[0] && r[0].texto || '');
       if (!textoDe(t)) throw new Error('la IA no ha devuelto texto');
       if (!p.isConnected || yo !== turno) return;
-      propuesta = t; $('mjN').innerHTML = t; $('mjSi').disabled = $('mjOtra').disabled = false;
+      propuesta = t; $('mjN').innerHTML = t; $('mjI').textContent = 'Solo se manda el texto a Gemini · ' + seg(Date.now() - ini); $('mjI').title = (r[0].modelo || '') + (r[0].ms ? ' · Gemini ' + seg(r[0].ms) : ''); $('mjSi').disabled = $('mjOtra').disabled = false;
       if (textoDe(t) === textoDe(html)) $('mjN').insertAdjacentHTML('beforebegin', '<p class="mejE">👌 No ha visto nada que cambiar</p>');
     }).catch(function (er) {
       if (!p.isConnected || yo !== turno) return;
