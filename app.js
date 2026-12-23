@@ -667,14 +667,9 @@ function editar(id, nuevaE) {
   };
   x.addEventListener('paste', function (ev) {
     var cd = ev.clipboardData; if (!cd) return;
-    var files = Array.prototype.filter.call(cd.files || [], function (f) { return /^image\//.test(f.type); });
-    if (files.length) { ev.preventDefault(); anadeFotos(files); return; }
-    var h = cd.getData('text/html');
+    var h = cd.getData('text/html');   // las fotos pegadas las coge antes el «paste» de toda la ficha
     if (h) { ev.preventDefault(); document.execCommand('insertHTML', false, limpiaHtml(h)); }
   });
-  var cu = $('eCuerpo');
-  cu.addEventListener('dragover', function (ev) { if (ev.dataTransfer && Array.prototype.indexOf.call(ev.dataTransfer.types, 'Files') >= 0) ev.preventDefault(); });
-  cu.addEventListener('drop', function (ev) { var fl = ev.dataTransfer && ev.dataTransfer.files; if (fl && fl.length) { ev.preventDefault(); anadeFotos(Array.prototype.slice.call(fl)); } });
   $('eFav').onclick = function () { e.favorita = !e.favorita; this.textContent = e.favorita ? '⭐' : '☆'; marca(); };
   $('eA').onclick = function (ev) { var b = ev.target.closest('button'); if (!b) return; var n = +b.dataset.a; e.animo = e.animo === n ? null : n; $('eA').querySelectorAll('button').forEach(function (y) { y.classList.toggle('sel', +y.dataset.a === e.animo); }); marca(); };
   $('eGeo').onclick = function () { aquiEstoy(); };
@@ -683,7 +678,7 @@ function editar(id, nuevaE) {
   $('eCerrar').onclick = function () { guardar(true); };
   $('eG').onclick = function () { guardar(true); };
   $('eCanc').onclick = function () { if (!E.cambio || confirm('¿Descartar los cambios?')) { borraBorrador(); cerrarCapa(); } };
-  $('fGal').onchange = function () { anadeFotos(Array.prototype.slice.call(this.files)); this.value = ''; };
+  ['fGal', 'fFil', 'fCam'].forEach(function (k) { $(k).onchange = function () { anadeFotos(Array.prototype.slice.call(this.files)); this.value = ''; }; });
   pintaEtqEditor(); pintaPerEditor();
   $('eV').onchange = function () { e.viaje_id = this.value || null; marca(); };
   $('eVN').onclick = function () { nuevoViaje(e, function (v) { var o = document.createElement('option'); o.value = v.id; o.textContent = '🧳 ' + v.nombre; $('eV').appendChild(o); $('eV').value = v.id; e.viaje_id = v.id; marca(); }); };
@@ -743,12 +738,15 @@ function pintaFotosEditor() {
   c.innerHTML = E.fotos.map(function (f, i) {
     return '<div class="f' + (/^video/.test(f.mime || '') ? ' vid' : '') + '" draggable="true" data-i="' + i + '" data-fid="' + f.id + '" data-mini="' + esc(f.mini || '') + '"><button class="x" data-q="' + i + '" title="Quitar foto">✕</button>' +
       (f._nueva ? '<span class="est">nueva</span>' : (!f.drive_id ? '<span class="est" title="Aún no está en Drive">⏳</span>' : '')) + '</div>';
-  }).join('') + '<button class="add" id="eAddF">🖼️<span>Fotos y vídeos</span></button>' + (esMovil ? '<button class="add" id="eCamF">📷<span>Cámara</span></button>' : '');
+  }).join('') + '<div class="addB">' + (esMovil
+    ? '<button data-ad="fCam" title="Hacer una foto con la cámara">📷 Cámara</button><button data-ad="fGal" title="Elegir fotos y vídeos de la galería">🖼️ Fotos</button><button data-ad="fFil" title="Elegir fotos y vídeos de cualquier carpeta">📁 Archivos</button>'
+    : '<button data-ad="fGal" title="Elegir fotos y vídeos en el explorador de archivos">📁 Elegir archivos</button>') +
+    '<button data-ad="pegar" title="Pegar la foto o captura que tengas copiada">📋 Pegar</button>' + (esMovil ? '' : '<small>o arrástralas aquí desde una carpeta, o pégalas con Ctrl+V</small>') + '</div>';
   activaMinis(c);
   pintaAudiosEditor();
-  $('eAddF').onclick = function () { $('fGal').click(); };
-  if ($('eCamF')) { $('eCamF').onclick = function () { $('fCam').click(); }; $('fCam').onchange = function () { anadeFotos(Array.prototype.slice.call(this.files)); this.value = ''; }; }
   c.onclick = function (ev) {
+    var ad = ev.target.closest('[data-ad]');
+    if (ad) { if (ad.dataset.ad === 'pegar') pegarBoton(); else $(ad.dataset.ad).click(); return; }
     var q = ev.target.closest('[data-q]');
     if (q) { var f = E.fotos.splice(+q.dataset.q, 1)[0]; if (!f._nueva) E.quitadas.push(f); E.cambio = true; pintaFotosEditor(); return; }
     var el = ev.target.closest('.f'); if (el) abrirVisor(E.fotos, +el.dataset.i, null);
@@ -766,32 +764,41 @@ function pintaFotosEditor() {
 }
 function esVideo(file) { return /^video\//.test(file.type) || /\.(mp4|mov|m4v|webm|3gp)$/i.test(file.name); }
 function anadeFotos(files, fechaSola) {
+  var total = files.length, ed = E;
   files = files.filter(function (f) { return /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name) || esVideo(f); });
-  if (!files.length || !E) return;
+  if (!ed) return;
+  if (ed.guardando) { toast('💾 Se está guardando: añádelas cuando termine'); return; }
+  if (files.length < total) toast(files.length ? '⚠️ ' + (total - files.length) + ' sin añadir: aquí solo van fotos y vídeos' : '⚠️ Aquí solo se pueden añadir fotos y vídeos', 4000);
+  if (!files.length) return;
+  files = files.map(conNombre);
+  ed.preparando = (ed.preparando || 0) + 1;   // guardar() espera a que terminen
   $('eEst').textContent = '⏳ Preparando ' + files.length + (files.length === 1 ? ' archivo…' : ' archivos…');
   var original = !!D.config.fotos_original, fechas = [], gps = null;
   files.reduce(function (p, file) {
     return p.then(function () {
+      if (E !== ed) return;   // se ha descartado la entrada
       if (esVideo(file)) return Promise.all([prepararVideo(file), leeMetaVideo(file)]).then(function (rr) {   // 🎬 el vídeo va tal cual a Drive; aquí solo su miniatura
         var r = rr[0], meta = rr[1], id = uuid();
         MINI_LOCAL[id] = URL.createObjectURL(r.mini);
-        E.fotos.push({ id: id, _nueva: true, _mini: r.mini, _grande: file, nombre: file.name, mime: file.type || mimeDe(file.name), ancho: r.ancho, alto: r.alto, tam: file.size });
+        ed.fotos.push({ id: id, _nueva: true, _mini: r.mini, _grande: file, nombre: file.name, mime: file.type || mimeDe(file.name), ancho: r.ancho, alto: r.alto, tam: file.size });
         var fv = meta.fecha || fechaDeNombre(file.name) || (file.lastModified && Date.now() - file.lastModified > 15 * 60000 ? new Date(file.lastModified) : null);
         if (fv) fechas.push(fv);
         if (meta.lat != null && !gps) gps = meta;
-        E.cambio = true; pintaFotosEditor();
+        ed.cambio = true; if (E === ed) pintaFotosEditor();
       });
       return prepararFoto(file, original).then(function (r) {
         var id = uuid();
         MINI_LOCAL[id] = URL.createObjectURL(r.mini);
-        E.fotos.push({ id: id, _nueva: true, _mini: r.mini, _grande: r.grande, nombre: file.name, mime: r.grande.type || file.type, ancho: r.ancho, alto: r.alto, tam: r.grande.size });
+        ed.fotos.push({ id: id, _nueva: true, _mini: r.mini, _grande: r.grande, nombre: file.name, mime: r.grande.type || file.type, ancho: r.ancho, alto: r.alto, tam: r.grande.size });
         var fn0 = r.exif.fecha || fechaDeNombre(file.name); if (fn0) fechas.push(fn0);
         if (r.exif.lat != null && !gps) gps = r.exif;
-        E.cambio = true; pintaFotosEditor();
-      }).catch(function (er) { toast('⚠️ ' + file.name + ': ' + (er.message || er)); });
-    });
+        ed.cambio = true; if (E === ed) pintaFotosEditor();
+      });
+    }).catch(function (er) { ed.alTerminar = null; toast('⚠️ ' + file.name + ': ' + (er.message || er), 4000); });   // si una falla, no se guarda ni se cierra sola
   }, Promise.resolve()).then(function () {
-    $('eEst').textContent = 'Listo: se guarda al pulsar Guardar';
+    ed.preparando--;
+    if (E !== ed) return;
+    if (!ed.preparando) $('eEst').textContent = 'Listo: se guarda al pulsar Guardar';
     if (gps && E && E.e.lat == null) { E.e.lat = gps.lat; E.e.lng = gps.lng; ponLugarDe(gps.lat, gps.lng, true); }
     if (fechas.length && E) {
       fechas.sort(function (a, b) { return a - b; }); var f = fechas[0], act = new Date(E.e.fecha);
@@ -805,8 +812,51 @@ function anadeFotos(files, fechaSola) {
         $('eUsaF').onclick = function () { var li = aLocalInput(f.toISOString()); $('eF').value = li.f; $('eH').value = li.h; E.cambio = true; $('eSug').innerHTML = ''; };
       }
     }
+    if (!ed.preparando && ed.alTerminar) { var cerrar = ed.alTerminar.cerrar; ed.alTerminar = null; guardar(cerrar); }
   });
 }
+/* 📋 Pegar y 📥 arrastrar fotos, igual que los adjuntos de Mis Tareas: valen en cualquier sitio de la entrada abierta */
+function sinNombre(f) { return !f.name || /^image\.[a-z]+$/i.test(f.name); }   // captura o «Copiar imagen»: el navegador las llama a todas image.png
+// nombre propio para cada una (si no, «Fotos repetidas» las creería la misma). Con guiones, para que fechaDeNombre no lo tome por la fecha de la foto
+function conNombre(f, i) {
+  if (!sinNombre(f)) return f;
+  var d = new Date(), ext = ((f.type || 'image/png').split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '');
+  return new File([f], 'captura_' + claveDia(d) + '_' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(dos).join('-') + '-' + d.getMilliseconds() + (i ? '_' + (i + 1) : '') + '.' + ext, { type: f.type || 'image/png' });
+}
+function pegarBoton() {
+  var fallo = function () { toast(matchMedia('(hover: none)').matches ? 'Mantén pulsado el texto › Pegar' : 'Pulsa Ctrl+V con la entrada abierta', 4000); };
+  if (!(navigator.clipboard && navigator.clipboard.read)) return fallo();
+  navigator.clipboard.read().then(function (items) {
+    return Promise.all(items.map(function (it) { var ty = it.types.filter(function (x) { return /^image\//.test(x); })[0]; return ty ? it.getType(ty) : null; }));
+  }).then(function (bs) {
+    bs = bs.filter(Boolean);
+    if (bs.length) anadeFotos(bs); else toast('No hay ninguna foto copiada. Si has copiado un archivo, pulsa Ctrl+V', 4000);
+  }).catch(fallo);
+}
+document.addEventListener('paste', function (ev) {
+  var cd = ev.clipboardData; if (!cd || !E || !$('eX')) return;
+  var fs = Array.prototype.slice.call(cd.files || []);
+  if (!fs.length) fs = Array.prototype.slice.call(cd.items || []).filter(function (x) { return x.kind === 'file'; }).map(function (x) { return x.getAsFile(); }).filter(Boolean);
+  if (!fs.length) return;
+  if (fs.every(sinNombre) && cd.getData('text/plain').trim()) return;   // texto de Word o Excel: trae también una imagen, pero lo que se quiere es el texto
+  ev.preventDefault(); ev.stopPropagation(); anadeFotos(fs);
+}, true);
+function traeArchivos(ev) { var t = ev.dataTransfer && ev.dataTransfer.types; return !!t && Array.prototype.indexOf.call(t, 'Files') >= 0 && !(ev.target.matches && ev.target.matches('input[type=file]')); }
+function hojaSoltar(ev) { return E && $('eX') && ev.target.closest ? ev.target.closest('.hoja') : null; }
+function quitaSoltar() { var h = document.querySelector('.hoja.soltar'); if (h) h.classList.remove('soltar'); }
+document.addEventListener('dragover', function (ev) {
+  if (!traeArchivos(ev)) return;
+  ev.preventDefault();
+  var h = hojaSoltar(ev);
+  ev.dataTransfer.dropEffect = h ? 'copy' : 'none';
+  if (h) h.classList.add('soltar'); else quitaSoltar();
+});
+document.addEventListener('dragleave', function (ev) { if (!ev.relatedTarget) quitaSoltar(); });
+document.addEventListener('drop', function (ev) {
+  if (!traeArchivos(ev)) return;
+  ev.preventDefault(); quitaSoltar();   // que el navegador no abra la foto y se salga de la app
+  if (hojaSoltar(ev)) anadeFotos(Array.prototype.slice.call(ev.dataTransfer.files));
+});
 function cargaImagen(file) {
   if (window.createImageBitmap) return createImageBitmap(file, { imageOrientation: 'from-image' }).catch(function () { return cargaImg_(file); });
   return cargaImg_(file);
@@ -960,6 +1010,7 @@ function leeEditor() {
 }
 function guardar(cerrar) {
   if (!E || E.guardando) return;
+  if (E.preparando) { E.alTerminar = { cerrar: cerrar }; toast('⏳ Preparando las fotos: se guarda solo al terminar'); return; }
   var e = leeEditor();
   var vacia = !e.titulo && !plano(e) && !E.fotos.length && !(E.audios || []).length;
   if (E.nueva && vacia) { borraBorrador(); cerrarCapa(); return; }

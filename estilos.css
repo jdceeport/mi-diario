@@ -161,7 +161,12 @@ mark { background: #ffe58a; color: inherit; border-radius: 2px; padding: 0 1px; 
 .fotosE .f .x { position: absolute; top: 4px; right: 4px; background: #000b; color: #fff; border: 0; border-radius: 50%; width: 26px; height: 26px; font-size: 14px; }
 .fotosE .f .est { position: absolute; left: 4px; bottom: 4px; background: #000b; color: #fff; border-radius: 10px; font-size: 11px; padding: 1px 6px; }
 .fotosE .f.arr { outline: 3px dashed var(--pri); }
-.fotosE .add { width: 110px; height: 110px; border-radius: 8px; border: 2px dashed var(--borde); background: none; color: var(--suave); font-size: 13px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+.fotosE .addB { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fotosE .addB button { border: 1px solid var(--borde); border-radius: 8px; background: var(--fondo); color: inherit; padding: 8px 12px; font-size: 14px; }
+.fotosE .addB button:hover { background: var(--pri-cl); }
+.fotosE .addB small { color: var(--suave); }
+.hoja.soltar { position: relative; }
+.hoja.soltar::after { content: '📥 Suelta aquí las fotos'; position: absolute; inset: 6px; z-index: 5; display: flex; align-items: center; justify-content: center; border: 3px dashed var(--pri); border-radius: 10px; background: #8e1a8633; font-size: 22px; font-weight: 700; pointer-events: none; }
 .datosE { display: grid; grid-template-columns: 110px 1fr; gap: 10px 12px; align-items: center; border-top: 1px solid var(--borde); padding-top: 14px; margin-top: 8px; }
 .datosE label { color: var(--suave); font-size: 14px; }
 .datosE input[type=text] { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--borde); background: var(--fondo); }
@@ -239,7 +244,7 @@ mark { background: #ffe58a; color: inherit; border-radius: 2px; padding: 0 1px; 
   .tituloE { font-size: 21px; }
   .datosE { grid-template-columns: 1fr; gap: 4px; }
   .datosE label { margin-top: 8px; }
-  .fotosE .f, .fotosE .add { width: 88px; height: 88px; }
+  .fotosE .f { width: 88px; height: 88px; }
   .herr { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .herr button { flex: none; } .herr #bVoz, .herr [data-x="fotos"] { order: -1; }   /* en el móvil la barra va en una línea que se desliza: el dictado y las fotos, delante para que se vean */
   .hojaPie .esp { display: none; }
