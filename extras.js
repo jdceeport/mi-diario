@@ -761,3 +761,78 @@ function desdeCompartir() {
     });
   }).catch(function (er) { console.warn('Compartir:', er); });
 }
+
+/* ===================== ✨ Mejorar el texto con IA (Gemini, por el Ayudante) =====================
+   Solo cuando se pulsa: se manda el texto (todo o lo seleccionado), nunca las fotos, las personas ni el lugar.
+   La propuesta se ve al lado del original y no se cambia nada hasta «Usar este»; luego se puede volver atrás. */
+var MEJORAS = { corregir: ['✏️', 'Solo corregir', 'Faltas, tildes y puntuación'], redactar: ['✨', 'Mejorar la redacción', 'Sin cambiar el tono'], dictado: ['🎤', 'Ordenar lo dictado', 'Frases y párrafos'] };
+var BLOQUE = /<(div|p|h[1-6]|ul|ol|li|blockquote)\b/i;
+function textoDe(html) { return plano({ texto: html }); }
+function menuMejora(b) {
+  var old = document.querySelector('.menuP'); if (old) { old.remove(); return; }
+  pararVoz();
+  var x = $('eX'), s = window.getSelection(), rango = null;
+  if (s.rangeCount && !s.isCollapsed && x.contains(s.getRangeAt(0).commonAncestorContainer) && s.toString().trim()) rango = s.getRangeAt(0).cloneRange();
+  var caja = document.createElement('div'); if (rango) caja.appendChild(rango.cloneContents());
+  var html = limpiaHtml(rango ? caja.innerHTML : x.innerHTML), n = textoDe(html).length;
+  if (n < 3) { toast('Escribe algo primero y luego pulsa ✨'); return; }
+  if (n > 15000) { toast('Es muy largo para mejorarlo de una vez: selecciona un trozo y pulsa ✨', 5000); return; }
+  var r = b.getBoundingClientRect(), m = document.createElement('div');
+  m.className = 'sugs menuP'; m.style.cssText = 'position:fixed;left:' + Math.max(8, Math.min(r.left, innerWidth - 268)) + 'px;top:' + (r.bottom + 4) + 'px;right:auto;width:260px;z-index:30';
+  m.innerHTML = '<small class="mejQ">' + (rango ? 'Solo lo seleccionado' : 'Todo el texto') + '</small>' + Object.keys(MEJORAS).map(function (k) { var o = MEJORAS[k]; return '<div data-m="' + k + '">' + o[0] + ' ' + o[1] + '<br><small>' + o[2] + '</small></div>'; }).join('');
+  document.body.appendChild(m);
+  m.onmousedown = function (ev) { ev.preventDefault(); };
+  m.onclick = function (ev) { var o = ev.target.closest('[data-m]'); if (!o) return; m.remove(); panelMejora(o.dataset.m, html, rango); };
+  setTimeout(function () { document.addEventListener('mousedown', function f(ev) { if (!m.contains(ev.target)) { if (!b.contains(ev.target)) m.remove(); document.removeEventListener('mousedown', f); } }); }, 0);
+}
+function panelMejora(modo, html, rango) {
+  var hoja = $('eX').closest('.hoja'), p = document.createElement('div'), propuesta = '', turno = 0;
+  p.className = 'mej'; p.id = 'eMejP';
+  p.innerHTML = '<div class="hojaCab"><b>' + MEJORAS[modo][0] + ' ' + MEJORAS[modo][1] + '</b><span class="esp"></span><small>' + (rango ? 'Solo lo seleccionado' : 'Todo el texto') + '</small></div>' +
+    '<div class="mejC"><section class="mejN"><h4>Propuesta</h4><div class="lectura" id="mjN"></div></section><section><h4>Tu texto</h4><div class="lectura" id="mjV"></div></section></div>' +
+    '<div class="hojaPie"><small>Solo se manda el texto a Gemini</small><span class="esp"></span><button class="btn sec" id="mjNo">Dejar el mío</button><button class="btn sec" id="mjOtra">🔄 Otra versión</button><button class="btn" id="mjSi">✅ Usar este</button></div>';
+  hoja.appendChild(p);
+  if (document.activeElement) document.activeElement.blur();   // que no se siga escribiendo debajo
+  $('mjV').innerHTML = html;
+  function pide() {
+    var yo = ++turno; $('mjSi').disabled = $('mjOtra').disabled = true;
+    $('mjN').innerHTML = '<p class="mejE">⏳ Pensando… suele tardar unos segundos</p>';
+    ayudante([{ accion: 'diarioMejorar', modo: modo, texto: html, anterior: propuesta }]).then(function (r) {
+      var t = limpiaHtml(r[0] && r[0].texto || '');
+      if (!textoDe(t)) throw new Error('la IA no ha devuelto texto');
+      if (!p.isConnected || yo !== turno) return;
+      propuesta = t; $('mjN').innerHTML = t; $('mjSi').disabled = $('mjOtra').disabled = false;
+      if (textoDe(t) === textoDe(html)) $('mjN').insertAdjacentHTML('beforebegin', '<p class="mejE">👌 No ha visto nada que cambiar</p>');
+    }).catch(function (er) {
+      if (!p.isConnected || yo !== turno) return;
+      $('mjN').innerHTML = '<p class="mejE">⚠️ No ha salido: ' + esc(er.name === 'AbortError' ? 'ha tardado demasiado' : er.message || er) + '. Tu texto sigue igual.</p>';
+      $('mjOtra').disabled = false; $('mjSi').disabled = !propuesta;
+      if (propuesta) $('mjN').insertAdjacentHTML('beforeend', propuesta);
+    });
+  }
+  $('mjNo').onclick = function () { p.remove(); };
+  $('mjOtra').onclick = function () { var av = p.querySelector('section > .mejE'); if (av) av.remove(); pide(); };
+  $('mjSi').onclick = function () { p.remove(); usaMejora(propuesta, html, rango); };
+  pide();
+}
+function usaMejora(nuevo, html, rango) {
+  var x = $('eX'), antes = x.innerHTML;
+  if (rango) {
+    if (!BLOQUE.test(html)) nuevo = nuevo.replace(/<\/(div|p|h[1-6]|li|blockquote)>\s*(?=<(div|p|h[1-6]|li|blockquote)\b)/gi, '<br>').replace(/<\/?(div|p|h[1-6]|ul|ol|li|blockquote)\b[^>]*>/gi, '');   // trozo de una línea: sigue en su línea
+    x.focus(); var s = window.getSelection(); s.removeAllRanges(); s.addRange(rango);
+    document.execCommand('insertHTML', false, nuevo);
+  } else x.innerHTML = nuevo;
+  E.cambio = true; guardaBorrador();
+  var puesto = x.innerHTML, av = $('eMejD'); if (av) av.remove();
+  x.insertAdjacentHTML('afterend', '<div class="pend" id="eMejD">✨ Texto cambiado.<button class="btn sec" id="mjD">↩️ Volver al mío</button></div>');
+  $('mjD').onclick = function () {
+    if (x.innerHTML !== puesto && !confirm('Has escrito algo después. ¿Volver a tu texto de antes y perder eso?')) return;
+    x.innerHTML = antes; $('eMejD').remove(); E.cambio = true; guardaBorrador(); toast('↩️ Tu texto, como estaba');
+  };
+}
+// con la propuesta abierta, Esc la cierra (sin guardar ni cerrar la entrada) y Ctrl+Enter no guarda a medias
+document.addEventListener('keydown', function (ev) {
+  var p = $('eMejP'); if (!p) return;
+  if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); p.remove(); }
+  else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); ev.stopPropagation(); }
+}, true);

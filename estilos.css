@@ -165,7 +165,7 @@ mark { background: #ffe58a; color: inherit; border-radius: 2px; padding: 0 1px; 
 .fotosE .addB button { border: 1px solid var(--borde); border-radius: 8px; background: var(--fondo); color: inherit; padding: 8px 12px; font-size: 14px; }
 .fotosE .addB button:hover { background: var(--pri-cl); }
 .fotosE .addB small { color: var(--suave); }
-.hoja.soltar { position: relative; }
+.hoja { position: relative; }
 .hoja.soltar::after { content: '📥 Suelta aquí las fotos'; position: absolute; inset: 6px; z-index: 5; display: flex; align-items: center; justify-content: center; border: 3px dashed var(--pri); border-radius: 10px; background: #8e1a8633; font-size: 22px; font-weight: 700; pointer-events: none; }
 .datosE { display: grid; grid-template-columns: 110px 1fr; gap: 10px 12px; align-items: center; border-top: 1px solid var(--borde); padding-top: 14px; margin-top: 8px; }
 .datosE label { color: var(--suave); font-size: 14px; }
@@ -246,7 +246,7 @@ mark { background: #ffe58a; color: inherit; border-radius: 2px; padding: 0 1px; 
   .datosE label { margin-top: 8px; }
   .fotosE .f { width: 88px; height: 88px; }
   .herr { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .herr button { flex: none; } .herr #bVoz, .herr [data-x="fotos"] { order: -1; }   /* en el móvil la barra va en una línea que se desliza: el dictado y las fotos, delante para que se vean */
+  .herr button { flex: none; } .herr #bVoz, .herr [data-x="fotos"], .herr [data-x="mejora"] { order: -1; }   /* en el móvil la barra va en una línea que se desliza: el dictado y las fotos, delante para que se vean */
   .hojaPie .esp { display: none; }
   .texto { min-height: 160px; }
   .galeria { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
@@ -373,3 +373,14 @@ mark { background: #ffe58a; color: inherit; border-radius: 2px; padding: 0 1px; 
 .ent .dia .ref:hover, .ent .dia .ref:active { opacity: 1; background: rgba(128, 128, 128, .15); }
 .lectura .cuando .refE { background: none; font: inherit; font-size: 12.5px; color: inherit; opacity: .7; border: 1px solid currentColor; border-radius: 999px; padding: 1px 8px; cursor: copy; }
 .lectura .cuando .refE:hover, .lectura .cuando .refE:active { opacity: 1; }
+
+/* ✨ Mejorar el texto con IA */
+.mejQ { display: block; padding: 6px 10px 2px; color: var(--suave); }
+.menuP [data-m] small { color: var(--suave); }
+.mej { position: absolute; inset: 0; z-index: 6; background: var(--tarj); display: flex; flex-direction: column; }
+.mejC { flex: 1; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 20px; padding: 14px 22px 30px; }
+.mejC h4 { margin: 0 0 6px; color: var(--suave); font-size: 14px; }
+.mejC .lectura { font-size: 16px; line-height: 1.6; overflow-wrap: anywhere; }
+.mejC .mejN .lectura { border-left: 4px solid var(--pri); padding-left: 14px; }
+.mejE { color: var(--suave); margin: 0 0 10px; }
+@media (max-width: 760px) { .mejC { grid-template-columns: 1fr; padding: 10px 14px 30px; } .mej .hojaPie { flex-wrap: wrap; } .mej .hojaPie small { flex-basis: 100%; } }

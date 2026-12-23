@@ -638,7 +638,7 @@ function editar(id, nuevaE) {
     '<button data-c="strikeThrough" title="Tachado"><s>T</s></button><button data-b="H2" title="Título">H</button><button data-b="H3" title="Subtítulo" style="font-size:12px">H</button>' +
     '<button data-c="insertUnorderedList" title="Lista">•</button><button data-c="insertOrderedList" title="Lista numerada">1.</button><button data-b="BLOCKQUOTE" title="Cita">❝</button>' +
     '<button data-c="removeFormat" title="Quitar formato">⌫</button><button data-x="hora" title="Poner la hora">🕐</button>' +
-    (plantillas.length ? '<button data-x="plant" title="Usar una plantilla">📋</button>' : '') + '<button data-x="fotos" title="Añadir fotos">🖼️</button><button data-x="voz" id="bVoz" title="Dictar por voz">🎤</button></div>' +
+    (plantillas.length ? '<button data-x="plant" title="Usar una plantilla">📋</button>' : '') + '<button data-x="fotos" title="Añadir fotos">🖼️</button><button data-x="voz" id="bVoz" title="Dictar por voz">🎤</button><button data-x="mejora" title="Mejorar el texto con IA (todo, o solo lo que tengas seleccionado)">✨</button></div>' +
     '<div class="texto" id="eX" contenteditable="true" data-ph="Escribe aquí… (puedes pegar o arrastrar fotos)">' + limpiaHtml(e.texto) + '</div>' +
     '<div class="fotosE" id="eFotos"></div><div id="eSug"></div>' +
     '<div class="datosE"><label>Con quién</label><div class="etqs" id="ePer"></div><label>Etiquetas</label><div class="etqs" id="eEtq"></div>' +
@@ -663,6 +663,7 @@ function editar(id, nuevaE) {
     else if (b.dataset.x === 'fotos') $('fGal').click();
     else if (b.dataset.x === 'plant') menuPlantillas(b);
     else if (b.dataset.x === 'voz') { dictar(b); return; }
+    else if (b.dataset.x === 'mejora') { menuMejora(b); return; }
     marca();
   };
   x.addEventListener('paste', function (ev) {
