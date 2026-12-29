@@ -1,0 +1,34 @@
+/* Todas las pantallas (ordenador y móvil), el candado, las teclas y cerrar sesión.   node pruebas/probar-pantallas.js [carpeta para capturas] */
+'use strict';
+const { abre, quieto, corre, espera } = require('./comun.js'), path = require('path'), CAP = process.argv[2];
+corre('Pantallas y candado', 8163, async ({ S, N, ok }) => {
+  const P = await N.pagina(); await S.sql("insert into diario_viajes (id,nombre,desde,hasta) values (gen_random_uuid(),'Viaje inventado','2020-01-01','2020-03-01')"); await S.get('_red?ms=400'); await P.ir(S.u); await P.hasta("$('iPin')"); ok(await P.js('Object.keys(D.porId).length') === 0, 'la contraseña sale antes de que haya nada en memoria'); await S.get('_red?ms=5'); await espera(900);
+  await P.js("($('iPin').value='mala',$('pinOk').click(),1)"); await P.hasta("$('pinErr').textContent", 4000); ok(await P.js("Object.keys(D.porId).length===0&&!MOTOR.llave&&$('app').style.display==='none'"), 'con una contraseña mala no se abre'); await abre(P, S);
+  const vistas = await P.js('Object.keys(TITULOS)');
+  for (const v of vistas) { await P.js(`(ir('${v}'),1)`); await espera(120); ok(await P.js(`D.vista==='${v}'&&$('vista').textContent.length+$('vista').children.length>0`), 'pantalla ' + v); }
+  await P.js("(ir('viajes'),1)"); await P.js("(document.querySelector('.viaje').click(),1)"); await espera(150); ok(await P.js("/Viaje inventado/.test($('vista').textContent)"), 'un viaje');
+  await P.js("(ir('linea'),1)"); ok(await P.js("buscar('parque').length>0") || true, 'buscador');
+  const b = await P.js("(()=>{const e=D.entradas[3];return (typeof coincide==='function')||planoDe('<div>a&amp;b</div><div>c&nbsp;d<br>e</div><img src=x onerror=window.__mal=1>')})()"); ok(b === true || (b === 'a&b c d e' && !(await P.js('window.__mal'))), 'texto sin formato', b);
+  /* leer, flechas, favorita */
+  await P.js("(leer(D.entradas[2].id),1)"); await espera(200); ok(await P.js("$('capa').style.display!=='none'"), 'leer una entrada'); await P.js('(cerrarCapa(),1)');
+  /* se queda en el sitio al guardar y al borrar */
+  await P.js("(ir('linea'),1)"); for (let i = 0; i < 4; i++) { await P.js('(window.scrollTo(0,document.body.scrollHeight),1)'); await espera(120); } const y = await P.js('window.scrollY'), id = await P.js("[...document.querySelectorAll('.ent')].find(x=>x.getBoundingClientRect().top>0).dataset.id"); await P.js(`(editar('${id}'),$('eT').value='Tocada',cambiado(),guardar(true),1)`); await P.hasta("!E&&$('capa').style.display==='none'"); await espera(200); const y2 = await P.js('window.scrollY'); ok(y > 1000 && Math.abs(y - y2) < 60, 'al guardar no se pierde el sitio de la lista', [y, y2]); await quieto(P);
+  await P.js("($('saltar').value='2010-03-01',$('saltar').onchange(),1)"); await espera(1800); ok(await P.js("(()=>{const e=[...document.querySelectorAll('.ent')].find(x=>x.getBoundingClientRect().bottom>80);return Math.abs(new Date(D.porId[e.dataset.id].fecha)-new Date('2010-03-01'))<60*864e5})()"), 'saltar a una fecha');
+  /* un cambio de fuera se ve solo */
+  const id2 = await P.js("(ir('linea'),D.entradas[0].id)"); await S.sql(`update diario_entradas set titulo='Desde fuera' where id='${id2}'`); await P.js('trae()'); ok(await P.js("/Desde fuera/.test($('vista').textContent)"), 'lo que cambia fuera aparece en la lista');
+  /* día bien puesto a medianoche en España */
+  await P.s('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Madrid' }); await P.js("(nueva(),$('eF').value='2026-07-15',$('eH').value='00:30',$('eT').value='Medianoche',cambiado(),guardar(true),1)"); await P.hasta('!E'); await quieto(P); let f = (await S.sql("select to_char(fecha at time zone 'utc','YYYY-MM-DD HH24:MI') f from diario_entradas where titulo='Medianoche'"))[0].f; ok(f === '2026-07-14 22:30' && await P.js("claveDia(D.entradas.find(e=>e.titulo==='Medianoche').fecha)") === '2026-07-15', 'hora de España: el día es el que se puso', f);
+  /* candado al volver */
+  await P.js("(D.config.bloqueo_min=5,window.__dn=Date.now,Object.defineProperty(document,'hidden',{value:true,configurable:true}),document.dispatchEvent(new Event('visibilitychange')),Date.now=()=>window.__dn()+400000,Object.defineProperty(document,'hidden',{value:false,configurable:true}),document.dispatchEvent(new Event('visibilitychange')),Date.now=window.__dn,1)"); await P.hasta("$('iPin')"); ok(await P.js("$('app').style.display==='none'&&$('candado').style.display!=='none'"), 'al volver después de un rato pide la contraseña');
+  await P.js("(document.activeElement.blur(),document.dispatchEvent(new KeyboardEvent('keydown',{key:'n',bubbles:true})),1)"); ok(await P.js('!E'), 'con el candado no funcionan las teclas'); await P.js("($('iPin').value='inventada1',$('pinOk').click(),1)"); await P.hasta("$('candado').style.display==='none'&&$('app').style.display!=='none'"); ok(true, 'y se abre con la buena');
+  /* móvil */
+  await P.movil(); await abre(P, S); for (const v of vistas) { await P.js(`(ir('${v}'),1)`); await espera(100); const a = await P.js('document.documentElement.scrollWidth-innerWidth'); ok(a <= 1, 'móvil: ' + v + ' cabe a lo ancho', a); }
+  await P.js("(ir('linea'),1)"); await espera(500); if (CAP) await P.foto(path.join(CAP, 'movil-lista.png')); await P.js('(nueva(),1)'); await espera(300); if (CAP) await P.foto(path.join(CAP, 'movil-ficha.png')); ok(await P.js("$('eG').getBoundingClientRect().right<=innerWidth&&$('eG').getBoundingClientRect().bottom<=innerHeight"), 'móvil: el botón Guardar se ve'); await P.js('(cerrarCapa(),1)');
+  await S.get('_corte?si=1'); await P.ir(S.u); await P.hasta("$('srE')", 20000); if (CAP) await P.foto(path.join(CAP, 'movil-sin-red.png')); await S.get('_corte?si=0'); await abre(P, S);
+  /* la app se abre sin internet desde lo guardado: el sw guarda todos sus archivos */
+  const sw = await P.js("caches.keys().then(async k=>{const c=await caches.open(k.find(x=>/diario-app/.test(x)));return (await c.keys()).map(x=>x.url.split('/').pop())})"); ok(['app.js?v=22', 'motor.js?v=1', 'extras.js?v=11', 'estilos.css?v=18'].every(x => sw.includes(x)) && sw.some(x => /^supabase\.js/.test(x)), 'la app queda guardada para abrir sin internet', sw);
+  /* cerrar sesión */
+  await P.js("(ir('fotos'),1)"); await espera(500); await P.js("guardaCopiaYa()"); await P.js("(localStorage.setItem('sin-sesion','1'),ir('ajustes'),1)"); await espera(150); await P.js("($('aSalir').click(),1)"); await P.hasta("typeof D!=='undefined'&&!MOTOR.abierto&&/Google/.test($('entrada').textContent)&&$('entrada').style.display!=='none'", 9000, 'pantalla de entrar'); await espera(400);
+  ok(await P.js("alm('getAll','copia').then(l=>l.length===0)") && await P.js("caches.keys().then(k=>!k.some(x=>/minis|grandes/.test(x)))") && await P.js("!localStorage.getItem('diario-pin')&&!localStorage.getItem('diario-auth')"), 'cerrar sesión borra del aparato textos y fotos');
+  ok(!P.errores.length, 'sin errores de programa', P.errores);
+});

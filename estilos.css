@@ -57,6 +57,7 @@ b.cap, span.cap { display: inline-block; }
 .cab select option { color: #000; }
 .racha { font-size: 13px; background: #ffffff22; border-radius: 20px; padding: 4px 10px; white-space: nowrap; }
 .racha:empty { display: none; }
+#redE { cursor: pointer; background: #fff3cd; color: #7a5b00; }
 .hamb { display: none; background: none; border: 0; color: #fff; font-size: 22px; padding: 0 4px; }
 .barra { background: var(--pri2); color: #fff; display: flex; gap: 6px; padding: 6px 12px; flex-wrap: wrap; align-items: center; position: sticky; top: 52px; z-index: 4; }
 .barra:empty { display: none; }
@@ -70,7 +71,8 @@ b.cap, span.cap { display: inline-block; }
 /* Línea de tiempo */
 .mes { text-align: center; font-size: 20px; font-weight: 500; padding: 22px 0 10px; color: var(--txt); text-transform: lowercase; }
 .mes::first-letter { text-transform: uppercase; }
-.ent { display: flex; gap: 14px; background: var(--tarj); margin: 0 10px 4px; padding: 12px 14px; border-radius: 6px; cursor: pointer; box-shadow: var(--sombra); align-items: stretch; }
+.ent { display: flex; gap: 14px; background: var(--tarj); margin: 0 10px 4px; padding: 12px 14px; border-radius: 6px; cursor: pointer; box-shadow: var(--sombra); align-items: stretch;
+  content-visibility: auto; contain-intrinsic-size: auto 130px; scroll-margin-top: 120px; }   /* las que no se ven no se calculan: con miles, se nota mucho */
 .ent:hover { outline: 2px solid var(--pri-cl); }
 .ent .dia { width: 56px; flex: none; text-align: center; color: var(--suave); }
 .ent .dia .sem { font-size: 14px; text-transform: uppercase; }

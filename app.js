@@ -11,7 +11,7 @@ var BUCKET = 'diario';
 var LEAFLET = 'leaflet.';   // Leaflet 1.9.4 copiado en el repo (mapa)
 var SBC = supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce', storageKey: 'diario-auth' } });
 
-var D = { diarios: [], entradas: [], porId: {}, fotos: {}, audios: {}, config: {}, vista: 'linea', diario: localStorage.getItem('diario-sel') || '', etq: '', calMes: null, calModo: 'mes', calDia: '', estedia: '', q: '' };
+var D = { diarios: [], entradas: [], todas: [], viajes: [], porId: {}, fotos: {}, audios: {}, config: {}, vista: 'linea', diario: localStorage.getItem('diario-sel') || '', etq: '', calMes: null, calModo: 'mes', calDia: '', estedia: '', q: '' };
 var MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 var SEM = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
 var SEM_L = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
@@ -39,12 +39,21 @@ document.addEventListener('click', function (ev) {
   copiaTxt('D-' + el.dataset.ref);
 }, true);
 function toast(msg, ms) { var t = $('toast'); t.textContent = msg; t.classList.add('ver'); clearTimeout(t._t); t._t = setTimeout(function () { t.classList.remove('ver'); }, ms || 2600); }
+/* Texto sin formato, para listas y buscador. Se saca sin crear página (rápido, y nada de lo escrito se puede ejecutar) y se recuerda */
+var PLANOS = new WeakMap(), ENTID = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+function planoDe(html) {
+  var s = String(html || '').replace(/<(?:br|\/p|\/div|\/li|\/h\d|\/blockquote)\s*\/?>/gi, '$& ').replace(/<\/?[a-z!][^>]*>/gi, '');
+  if (s.indexOf('&') >= 0) s = s.replace(/&(#x?[0-9a-f]+|[a-z]+\d*);/gi, function (m, x) {
+    if (ENTID[x]) return ENTID[x];
+    if (x[0] === '#') { var n = /^#x/i.test(x) ? parseInt(x.slice(2), 16) : parseInt(x.slice(1), 10); return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ' '; }
+    return new DOMParser().parseFromString(m, 'text/html').body.textContent;
+  });
+  return s.replace(/\s+/g, ' ').trim();
+}
 function plano(e) {
-  if (e._plano == null || e._planoDe !== e.texto) {
-    var d = document.createElement('div'); d.innerHTML = String(e.texto || '').replace(/<(br|\/p|\/div|\/li|\/h\d)>/gi, '$& ');
-    e._plano = (d.textContent || '').replace(/\s+/g, ' ').trim(); e._planoDe = e.texto;
-  }
-  return e._plano;
+  var g = PLANOS.get(e);
+  if (!g || g.de !== e.texto) { g = { de: e.texto, t: planoDe(e.texto) }; PLANOS.set(e, g); }
+  return g.t;
 }
 function debounce(f, ms) { var t; return function () { var a = arguments, s = this; clearTimeout(t); t = setTimeout(function () { f.apply(s, a); }, ms); }; }
 function cargaScript(src) { return new Promise(function (ok, ko) { var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = ko; document.head.appendChild(s); }); }
@@ -83,70 +92,80 @@ function pantallaEntrar() {
 function pantallaSinAcceso(email) {
   var e = $('entrada'); e.style.display = '';
   e.innerHTML = '<div style="font-size:54px">🔒</div><h1>Sin acceso</h1><p>La cuenta <b>' + esc(email) + '</b> no puede entrar en Mi Diario.</p><button class="sec" id="bS">Entrar con otra cuenta</button>';
-  $('bS').onclick = function () { SBC.auth.signOut().then(function () { location.href = location.origin + location.pathname; }); };
+  $('bS').onclick = function () { olvidaAparato(); SBC.auth.signOut().then(function () { location.href = location.origin + location.pathname; }); };
 }
+var PARAM_E = '', ARRANCANDO = false, MONTADO = false, COLA_LISTA = null;
 document.addEventListener('DOMContentLoaded', function () {
-  var abrirE = new URLSearchParams(location.search).get('e');
   // «📔 Pasar al diario» desde Mis Tareas: ?nueva=1&titulo=…&fecha=…&texto=… (se guarda por si hay que entrar con Google antes)
-  try { var qn = new URLSearchParams(location.search); if (qn.get('nueva')) sessionStorage.setItem('diario-nueva', JSON.stringify(Object.fromEntries(qn.entries()))); } catch (x) {}
-  SBC.auth.getSession().then(function (r) {
-    var s = r.data && r.data.session;
-    if (!s) { pantallaEntrar(); return; }
-    SBC.rpc('mt_soy_yo').then(function (x) {
-      if (!x || x.error || x.data !== true) { pantallaSinAcceso(s.user && s.user.email); return; }
-      $('entrada').style.display = 'none';
-      if (location.search) history.replaceState(null, '', location.pathname);
-      cargar().then(function () {
-        montar();
-        pedirCandado(function () {
-          $('app').style.display = '';
-          ir(D.vista);
-          if (abrirE && D.porId[abrirE]) leer(abrirE);
-          desdeMisTareas();
-          desdeCompartir();
-          revisarBorrador();
-          subirPendientes();
-        });
-      }).catch(function (e) { $('entrada').style.display = ''; $('entrada').innerHTML = '<h1>Ups</h1><p>No he podido leer el diario: ' + esc(e.message || e) + '</p><button class="sec" onclick="location.reload()">Reintentar</button>'; });
-    });
-  });
-  SBC.auth.onAuthStateChange(function (ev) { if (ev === 'SIGNED_OUT') pantallaEntrar(); });
+  try { var q = new URLSearchParams(location.search); PARAM_E = q.get('e') || ''; if (q.get('nueva')) sessionStorage.setItem('diario-nueva', JSON.stringify(Object.fromEntries(q.entries()))); } catch (x) {}
+  COLA_LISTA = leeCola();
+  arranca();
+  SBC.auth.onAuthStateChange(function (ev) { if (ev === 'SIGNED_OUT') { escribeBorrador(); MOTOR.abierto = false; pantallaEntrar(); } });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
 });
-
-/* ===================== datos ===================== */
-function todo_(tabla, sel, orden) {
-  var filas = [], paso = 1000;
-  function pag(desde) {
-    var q = SBC.from(tabla).select(sel || '*').range(desde, desde + paso - 1);
-    if (orden) q = q.order(orden, { ascending: false });
-    return q.then(function (r) {
-      if (r.error) throw new Error(tabla + ': ' + r.error.message);
-      filas = filas.concat(r.data || []);
-      return r.data && r.data.length === paso ? pag(desde + paso) : filas;
-    });
+function conTope(p, ms) { return Promise.race([p, new Promise(function (ok, ko) { setTimeout(function () { var e = new Error('La conexión no responde'); e.status = 0; ko(e); }, ms); })]); }
+/* Todo a la vez: se pide la contraseña al momento y, mientras se escribe, llega lo que haya cambiado */
+function arranca() {
+  if (ARRANCANDO) return;
+  ARRANCANDO = true; MOTOR.sinRed = false; MOTOR.abierto = false;
+  var entro = !!localStorage.getItem('diario-auth'), correo = '';
+  if (entro && !navigator.onLine) { pantallaSinRed(); return; }
+  function malo(er) {
+    if (!ARRANCANDO) return;
+    $('candado').style.display = 'none'; $('candado').innerHTML = '';
+    if (deRed(er)) { pantallaSinRed(); return; }
+    ARRANCANDO = false; $('entrada').style.display = '';
+    $('entrada').innerHTML = '<h1>Ups</h1><p>No he podido leer el diario: ' + esc(er.message || er) + '</p><button class="sec" onclick="location.reload()">Reintentar</button>';
   }
-  return pag(0);
+  if (entro && localStorage.getItem('diario-pin')) { $('entrada').style.display = 'none'; pintaCandado(localStorage.getItem('diario-pin') === '1'); }
+  conTope(SBC.auth.getSession(), 12000).then(function (r) {
+    var s = r.data && r.data.session;
+    if (!s) { $('candado').style.display = 'none'; ARRANCANDO = false; if (entro && r.error && deRed(r.error)) pantallaSinRed(); else pantallaEntrar(); return; }
+    correo = s.user && s.user.email;
+    if (location.search) history.replaceState(null, '', location.pathname);
+    $('entrada').style.display = 'none';
+    var datos = preparaCopia().then(function () { return conTope(pideCambios(), MOTOR.rev ? 20000 : 90000); });
+    datos.then(function (d) { MOTOR.traidoEn = Date.now(); if (!d || !d.yo) { ARRANCANDO = false; $('candado').style.display = 'none'; pantallaSinAcceso(correo); } }, malo);
+    pedirCandado(function () {
+      return Promise.all([datos, COLA_LISTA]).then(function (x) {
+        var d = x[0], hay = true; if (!d || !d.yo) return;
+        return (d.todo ? Promise.resolve(aplica(d)) : abreCopia().then(function (c) {
+          if (c) { c.todo = c.copia = true; c.rev = 0; aplica(c); hay = aplica(d); return; }
+          MOTOR.rev = 0; return pideCambios().then(aplica);   // la copia no se puede abrir: se trae todo
+        })).then(function () { abierto(hay); });
+      }).catch(malo);
+    }, llama(SBC.rpc('diario_abrir', { p_pin: null })));
+  }).catch(malo);
 }
-function cargar() {
-  return Promise.all([todo_('diario_diarios'), todo_('diario_entradas', '*', 'fecha'), todo_('diario_fotos', 'id,entrada_id,drive_id,mini,nombre,mime,ancho,alto,orden'), todo_('diario_config'), todo_('diario_viajes')]).then(function (r) {
-    D.viajes = (r[4] || []).sort(function (a, b) { return String(b.desde || '').localeCompare(String(a.desde || '')); });
-    D.diarios = r[0].sort(function (a, b) { return (a.orden || 0) - (b.orden || 0); });
-    D.todas = r[1];
-    D.entradas = r[1].filter(function (e) { return !e.borrada; });
-    D.porId = {}; r[1].forEach(function (e) { D.porId[e.id] = e; });
-    D.fotos = {}; D.audios = {};   // 🎙 las notas de voz van en la misma tabla (mime audio/…) pero aparte de las fotos
-    r[2].forEach(function (f) { var k = /^audio/.test(f.mime || '') ? 'audios' : 'fotos'; (D[k][f.entrada_id] = D[k][f.entrada_id] || []).push(f); });
-    Object.keys(D.audios).forEach(function (k) { D.audios[k].sort(function (a, b) { return (a.orden || 0) - (b.orden || 0); }); });
-    Object.keys(D.fotos).forEach(function (k) { D.fotos[k].sort(function (a, b) { return (a.orden || 0) - (b.orden || 0); }); });
-    D.config = {}; r[3].forEach(function (c) { D.config[c.clave] = c.valor; });
-    if (D.diario && !D.diarios.some(function (x) { return x.id === D.diario; })) D.diario = '';
-    D.cargadoEn = Date.now();
-  });
+function abierto(hay) {
+  ARRANCANDO = false; MOTOR.abierto = true; MOTOR.error = '';
+  ponCola(); apuntaPin();
+  if (!MONTADO) { MONTADO = true; montar(); } else pintaSelDiario();
+  $('entrada').style.display = 'none'; $('app').style.display = '';
+  ir(D.vista);
+  if (PARAM_E && D.porId[PARAM_E]) leer(PARAM_E);
+  PARAM_E = '';
+  desdeMisTareas(); desdeCompartir();
+  if (hay) setTimeout(guardaCopiaYa, 400);   // la copia del aparato, cuanto antes: la próxima vez no habrá que bajarlo
+  envia(); subirPendientes();
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}   // que el navegador no tire lo que espera a enviarse
 }
+/* Sin conexión no se puede leer el diario (la llave de la copia no está en el aparato), pero sí escribir */
+function pantallaSinRed() {
+  ARRANCANDO = false; MOTOR.sinRed = true;
+  $('candado').style.display = 'none'; $('candado').innerHTML = ''; $('app').style.display = 'none';
+  var e = $('entrada'), n = Object.keys(COLA).length; e.style.display = '';
+  e.innerHTML = '<div style="font-size:64px">📔</div><h1>Sin conexión</h1><p>Ahora no puedo abrir el diario, pero puedes escribir:<br>se guarda en este aparato y se envía solo al volver la conexión.</p>' + (n ? '<p>⏳ ' + n + (n === 1 ? ' entrada guardada aquí' : ' entradas guardadas aquí') + ', sin enviar</p>' : '') +
+    '<button class="google" id="srE">✏️ Escribir una entrada</button><button class="sec" id="srR">Reintentar</button>';
+  $('srE').onclick = function () { e.style.display = 'none'; if (!MONTADO) { MONTADO = true; montar(); } nueva(); desdeMisTareas(); desdeCompartir(); };
+  $('srR').onclick = function () { arranca(); };
+  if (!n) COLA_LISTA.then(function () { if (MOTOR.sinRed && !E && Object.keys(COLA).length) pantallaSinRed(); });
+}
+
+/* ===================== datos (el motor está en motor.js) ===================== */
 function ponConfig(clave, valor) {
   D.config[clave] = valor;
-  return SBC.from('diario_config').upsert({ clave: clave, valor: valor }).then(function (r) { if (r.error) toast('⚠️ ' + r.error.message); });
+  return SBC.from('diario_config').upsert({ clave: clave, valor: valor }).then(function (r) { if (r.error) toast('⚠️ ' + r.error.message); else guardaCopia(); });
 }
 function visibles() {
   return D.entradas.filter(function (e) { return !D.diario || e.diario_id === D.diario; })
@@ -159,34 +178,54 @@ function todasEtiquetas() {
   return Object.keys(c).map(function (k) { return { t: k, n: c[k] }; }).sort(function (a, b) { return b.n - a.n || a.t.localeCompare(b.t); });
 }
 
-/* Miniaturas: enlaces firmados, pedidos en lotes y guardados un día */
+/* Miniaturas: se guardan en el aparato (como ya se hacía con las fotos grandes) y solo se bajan la primera vez */
 var URLS = {}, MINI_LOCAL = {}, PIDIENDO = {};
-function pideUrls(rutas) {
-  rutas = rutas.filter(function (r) { return r && !URLS[r] && !PIDIENDO[r]; });
-  if (!rutas.length) return Promise.resolve();
-  rutas.forEach(function (r) { PIDIENDO[r] = 1; });
-  var lotes = []; for (var i = 0; i < rutas.length; i += 200) lotes.push(rutas.slice(i, i + 200));
-  return Promise.all(lotes.map(function (l) {
-    return SBC.storage.from(BUCKET).createSignedUrls(l, 86400).then(function (r) {
-      (r.data || []).forEach(function (x) { if (x.signedUrl) URLS[x.path] = x.signedUrl; });
-      l.forEach(function (p) { delete PIDIENDO[p]; });
+function claveMini(r) { return location.origin + '/__mini/' + r; }
+function guardaMini(r, b) { if (window.caches) caches.open('diario-minis').then(function (c) { return c.put(claveMini(r), new Response(b, { headers: { 'Content-Type': b.type || 'image/jpeg' } })); }).catch(function () {}); }
+function traeMinis(rutas) {
+  var mias = {}, nuevas = [];
+  rutas.forEach(function (r) { if (!r || URLS[r] || mias[r]) return; mias[r] = 1; if (!PIDIENDO[r]) nuevas.push(r); });
+  if (nuevas.length) {
+    var cajon = window.caches ? caches.open('diario-minis').catch(function () { return null; }) : Promise.resolve(null);
+    var hay = nuevas.map(function (r) { return cajon.then(function (c) { return c ? c.match(claveMini(r)) : null; }).catch(function () { return null; }); });
+    var firmas = Promise.all(hay).then(function (hs) {   // permiso de Supabase, de 100 en 100, solo para las que no están
+      var faltan = nuevas.filter(function (r, i) { return !hs[i]; }), lotes = [], F = {};
+      for (var i = 0; i < faltan.length; i += 100) lotes.push(faltan.slice(i, i + 100));
+      return Promise.all(lotes.map(function (l) { return SBC.storage.from(BUCKET).createSignedUrls(l, 3600).then(function (r) { (r.data || []).forEach(function (x) { if (x.signedUrl) F[x.path] = x.signedUrl; }); }); })).then(function () { return F; });
     });
-  }));
+    nuevas.forEach(function (r, i) {
+      PIDIENDO[r] = hay[i].then(function (h) {
+        if (h) return h.blob();
+        return firmas.then(function (F) { if (!F[r]) return null; return fetch(F[r]); }).then(function (x) {
+          if (!x || !x.ok) return null;
+          return x.blob().then(function (b) { guardaMini(r, b); return b; });
+        });
+      }).then(function (b) { if (b) URLS[r] = URL.createObjectURL(b); }, function () {}).then(function () { delete PIDIENDO[r]; });
+    });
+  }
+  return Promise.all(Object.keys(mias).map(function (r) { return PIDIENDO[r]; }));
 }
 function fondoDe(f) { if (MINI_LOCAL[f.id]) return MINI_LOCAL[f.id]; return URLS[f.mini] || ''; }
+function pideFondo(els) {
+  traeMinis(els.map(function (el) { return el.dataset.mini; }));
+  els.forEach(function (el) {
+    (PIDIENDO[el.dataset.mini] || Promise.resolve()).then(function () {   // cada una en cuanto llega
+      if (pintaFondo(el) || !el.dataset.mini) return;
+      setTimeout(function () { if (el.isConnected && IO_MINI) IO_MINI.observe(el); }, 8000);   // no ha llegado: otra vez más tarde
+    });
+  });
+}
 var IO_MINI = ('IntersectionObserver' in window) ? new IntersectionObserver(function (es) {
   var pend = [];
   es.forEach(function (e) { if (e.isIntersecting) { pend.push(e.target); IO_MINI.unobserve(e.target); } });
-  if (!pend.length) return;
-  var rutas = pend.map(function (el) { return el.dataset.mini; });
-  pideUrls(rutas).then(function () { pend.forEach(pintaFondo); });
+  if (pend.length) pideFondo(pend);
 }, { rootMargin: '600px' }) : null;
-function pintaFondo(el) { var u = MINI_LOCAL[el.dataset.fid] || URLS[el.dataset.mini]; if (u) el.style.backgroundImage = 'url("' + u + '")'; }
+function pintaFondo(el) { var u = MINI_LOCAL[el.dataset.fid] || URLS[el.dataset.mini]; if (u) el.style.backgroundImage = 'url("' + u + '")'; return !!u; }
 function miniHtml(f, cls, extra) { return '<div class="' + cls + (/^video/.test(f.mime || '') ? ' vid' : '') + '" data-mini="' + esc(f.mini || '') + '" data-fid="' + esc(f.id) + '"' + (extra || '') + '></div>'; }
 function activaMinis(raiz) {
-  raiz.querySelectorAll('[data-fid]').forEach(function (el) {
-    if (MINI_LOCAL[el.dataset.fid] || URLS[el.dataset.mini]) pintaFondo(el);
-    else if (IO_MINI) IO_MINI.observe(el); else pideUrls([el.dataset.mini]).then(function () { pintaFondo(el); });
+  (raiz.querySelectorAll ? raiz.querySelectorAll('[data-fid]') : raiz).forEach(function (el) {
+    if (pintaFondo(el)) return;
+    if (IO_MINI) IO_MINI.observe(el); else pideFondo([el]);
   });
 }
 
@@ -201,6 +240,7 @@ function montar() {
   document.addEventListener('click', function (ev) { var m = $('menu'); if (m.classList.contains('abierto') && !m.contains(ev.target) && ev.target.id !== 'bMenu' && !ev.target.closest('[data-v=mas]')) m.classList.remove('abierto'); });
   pintaSelDiario();
   document.addEventListener('keydown', function (ev) {
+    if ($('candado').style.display !== 'none') return;   // con el candado puesto no hay atajos
     var enCampo = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || document.activeElement.isContentEditable;
     if ($('visor').style.display !== 'none') {
       if (ev.key === 'Escape') cerrarVisor(); else if (ev.key === 'ArrowLeft') pasoVisor(-1); else if (ev.key === 'ArrowRight') pasoVisor(1); else if (VIS && VIS.z && (ev.key === '+' || ev.key === '=')) VIS.z.poner(VIS.z.s * 1.25, VIS.z.x, VIS.z.y); else if (VIS && VIS.z && ev.key === '-') VIS.z.poner(VIS.z.s * 0.8, VIS.z.x, VIS.z.y); else if (VIS && VIS.z && ev.key === '0') VIS.z.poner(1);
@@ -218,10 +258,9 @@ function montar() {
     if (document.hidden) { ocultoEn = Date.now(); return; }
     var min = Number(D.config.bloqueo_min == null ? 5 : D.config.bloqueo_min);
     if (D.config.pin && ocultoEn && Date.now() - ocultoEn > min * 60000) { $('app').style.display = 'none'; pedirCandado(function () { $('app').style.display = ''; }); }
-    if (ocultoEn && Date.now() - ocultoEn > 120000 && !E && $('capa').style.display === 'none') cargar().then(function () { pintaSelDiario(); ir(D.vista, true); });
-    subirPendientes();
+    if (Date.now() - MOTOR.traidoEn > 5000) trae();   // solo lo que haya cambiado
+    envia(); subirPendientes();
   });
-  window.addEventListener('online', subirPendientes);
 }
 function pintaSelDiario() {
   var s = $('selDiario');
@@ -230,8 +269,12 @@ function pintaSelDiario() {
   s.style.display = D.diarios.length > 1 ? '' : 'none';
   s.onchange = function () { D.diario = s.value; localStorage.setItem('diario-sel', D.diario); ir(D.vista, true); };
 }
+var PINTADAS = 0;   // al volver a pintar lo mismo: cuántas entradas había a la vista, para quedarse en el mismo sitio
 function ir(v, mismo) {
+  if (MOTOR.sinRed) return;
   if (!TITULOS[v]) v = 'linea';
+  MOTOR.sucio = false;
+  var alto = window.scrollY; PINTADAS = mismo && D.vista === v ? document.querySelectorAll('#vista .ent').length : 0;
   D.vista = v;
   document.querySelectorAll('[data-v]').forEach(function (a) { a.classList.toggle('sel', a.dataset.v === v || (a.dataset.v === 'mas' && /^(mapa|fotos|etiquetas|estedia|personas|viajes|resumen|ajustes)$/.test(v))); });
   $('titV').textContent = TITULOS[v];
@@ -239,7 +282,8 @@ function ir(v, mismo) {
   var vista = $('vista'); vista.innerHTML = '';
   if (!mismo) window.scrollTo(0, 0);
   ({ linea: vLinea, calendario: vCalendario, mapa: vMapa, fotos: vFotos, buscar: vBuscar, etiquetas: vEtiquetas, estedia: vEsteDia, personas: vPersonas, viajes: vViajes, resumen: vResumen, ajustes: vAjustes })[v]();
-  pintaRacha();
+  pintaRacha(); PINTADAS = 0;
+  if (mismo && window.scrollY !== alto) window.scrollTo(0, alto);
 }
 function pintaRacha() {
   var dias = {}; D.entradas.forEach(function (e) { dias[claveDia(e.fecha)] = 1; });
@@ -276,15 +320,16 @@ function tarjeta(e, marcas) {
 function listaEntradas(cont, lista, conMes, marcas) {
   var i = 0, mesAnt = '';
   function trozo() {
-    var html = '', fin = Math.min(lista.length, i + 60);
+    var html = '', fin = Math.min(lista.length, i + Math.max(60, PINTADAS)); PINTADAS = 0;
     for (; i < fin; i++) {
       var e = lista[i], d = new Date(e.fecha), m = MESES[d.getMonth()] + ' de ' + d.getFullYear();
       if (conMes && m !== mesAnt) { html += '<div class="mes" data-mes="' + d.getFullYear() + '-' + dos(d.getMonth() + 1) + '">' + m + '</div>'; mesAnt = m; }
       html += tarjeta(e, marcas);
     }
     var vieja = cont.querySelector('.cargaMas'); if (vieja) vieja.remove();
-    cont.insertAdjacentHTML('beforeend', html + (i < lista.length ? '<div class="cargaMas">Cargando más…</div>' : ''));
-    activaMinis(cont);
+    var tr = document.createElement('div'); tr.innerHTML = html + (i < lista.length ? '<div class="cargaMas">Cargando más…</div>' : '');
+    var nuevos = tr.querySelectorAll('[data-fid]'); while (tr.firstChild) cont.appendChild(tr.firstChild);
+    activaMinis(nuevos);   // solo las que se acaban de añadir
     var cm = cont.querySelector('.cargaMas');
     if (cm && 'IntersectionObserver' in window) { var io = new IntersectionObserver(function (es) { if (es[0].isIntersecting) { io.disconnect(); trozo(); } }, { rootMargin: '800px' }); io.observe(cm); }
   }
@@ -306,13 +351,14 @@ function listaEntradas(cont, lista, conMes, marcas) {
     leer(t.dataset.id);
   };
   cont._hasta = function (clave) {   // pinta hasta llegar a una fecha (para «Saltar al día»)
-    while (i < lista.length && claveDia(lista[i - 1] ? lista[i - 1].fecha : lista[0].fecha) > clave) trozo();
+    var n = i; while (n < lista.length && claveDia(lista[n - 1].fecha) > clave) n++;
+    if (n > i) { PINTADAS = n - i + 20; trozo(); }
   };
   trozo();
 }
 function bannerPendientes(cont) {
   contarPendientes().then(function (n) {
-    if (!n) return;
+    if (!n || !cont.querySelector('.ent') || $('pendB')) return;
     cont.insertAdjacentHTML('afterbegin', '<div class="pend" id="pendB">⏳ ' + n + (n === 1 ? ' foto espera' : ' fotos esperan') + ' a subirse a tu Drive (siguen guardadas en este aparato).<button class="btn sec" id="bReint">Reintentar</button></div>');
     $('bReint').onclick = function () { subirPendientes(true); };
   });
@@ -332,13 +378,14 @@ function vLinea() {
   if (!lista.length) { v.innerHTML = '<div class="vacio">📔<br>Aún no hay entradas' + (D.etq ? ' con esta etiqueta' : '') + '.<br><button class="btn" onclick="nueva()">＋ Escribir la primera</button></div>'; return; }
   var c = document.createElement('div'); v.appendChild(c);
   listaEntradas(c, lista, true);
-  bannerPendientes(v);
   if (!D.etq) tarjetasDelDia(v);
+  pintaBorradores(v); bannerPendientes(v);
   $('saltar').onchange = function () {
     var k = this.value; if (!k) return;
     c._hasta(k);
-    var el = null; c.querySelectorAll('.ent').forEach(function (x) { if (!el && claveDia(D.porId[x.dataset.id].fecha) <= k) el = x; });
-    if (el) { window.scrollTo({ top: el.getBoundingClientRect().top + scrollY - 120, behavior: 'smooth' }); el.style.outline = '3px solid var(--pri)'; setTimeout(function () { el.style.outline = ''; }, 1600); }
+    var el = null; lista.some(function (e) { if (claveDia(e.fecha) > k) return false; el = c.querySelector('.ent[data-id="' + e.id + '"]'); return true; });
+    if (el) { var veces = 0; (function lleva() { el.scrollIntoView({ block: 'start' }); if (++veces < 5) requestAnimationFrame(lleva); })();   // al pintarse las de alrededor cambia un poco el sitio: se ajusta
+      el.style.outline = '3px solid var(--pri)'; setTimeout(function () { el.style.outline = ''; }, 1600); }
   };
 }
 
@@ -468,6 +515,12 @@ function trozosBusqueda(q) {
   q.split(/\s+/).forEach(function (w) { if (!w) return; if (w[0] === '-' && w.length > 1) fuera.push(norm(w.slice(1))); else palabras.push(norm(w)); });
   return { frases: frases, fuera: fuera, palabras: palabras };
 }
+var NORMAS = new WeakMap();
+function normaDe(e) {   // lo de cada entrada ya sin tildes ni mayúsculas: se prepara una vez
+  var ex = (e.etiquetas || []).join(' ') + ' ' + (e.personas || []).join(' ') + ' ' + (e.lugar || ''), g = NORMAS.get(e);
+  if (!g || g.a !== e.titulo || g.b !== e.texto || g.c !== ex) { g = { a: e.titulo, b: e.texto, c: ex, tit: norm(e.titulo), extra: norm(ex) }; g.todo = g.tit + ' ' + norm(plano(e)) + ' ' + g.extra; NORMAS.set(e, g); }
+  return g;
+}
 function buscar(q) {
   var b = trozosBusqueda(q), todos = b.frases.concat(b.palabras);
   // 🔖 referencia de una entrada: «D-214», «d214» o «214» la ponen la primera
@@ -477,8 +530,7 @@ function buscar(q) {
   if (!todos.length) return { todas: eRef ? [eRef] : [], alguna: [], b: b, papelera: pap };
   var todas = [], alguna = [];
   visibles().forEach(function (e) {
-    var tit = norm(e.titulo), txt = norm(plano(e)), extra = norm((e.etiquetas || []).join(' ') + ' ' + (e.personas || []).join(' ') + ' ' + (e.lugar || ''));
-    var todo = tit + ' ' + txt + ' ' + extra;
+    var N = normaDe(e), tit = N.tit, extra = N.extra, todo = N.todo;
     if (b.fuera.some(function (w) { return todo.indexOf(w) >= 0; })) return;
     var n = 0, pts = 0;
     todos.forEach(function (w) { if (todo.indexOf(w) >= 0) { n++; pts += tit.indexOf(w) >= 0 ? 3 : extra.indexOf(w) >= 0 ? 2 : 1; } });
@@ -562,7 +614,8 @@ function vEsteDia() {
 /* ===================== Leer una entrada ===================== */
 var E = null;   // entrada en edición
 function abrirCapa(html) { var c = $('capa'); c.innerHTML = html; c.style.display = ''; document.body.style.overflow = 'hidden'; }
-function cerrarCapa() { pararVoz(); if (VOZ && VOZ.rec) pararGrabacion(true); var c = $('capa'); c.style.display = 'none'; c.innerHTML = ''; document.body.style.overflow = ''; E = null; }
+function cerrarCapa() { pararVoz(); if (VOZ && VOZ.rec) pararGrabacion(true); var c = $('capa'); c.style.display = 'none'; c.innerHTML = ''; document.body.style.overflow = ''; E = null;
+  if (MOTOR.sinRed) pantallaSinRed(); else if (MOTOR.sucio) setTimeout(function () { if (MOTOR.sucio) repinta(); }, 0); }
 $('capa') && $('capa').addEventListener('mousedown', function (ev) { if (ev.target.id === 'capa') { if (E) guardar(true); else cerrarCapa(); } });
 function leer(id) {
   var e = D.porId[id]; if (!e) return; window.LEYENDO = id;
@@ -606,8 +659,7 @@ function leer(id) {
   $('lAnt').onclick = function () { if (pos > 0) leer(lista[pos - 1].id); };
   $('lSig').onclick = function () { if (pos < lista.length - 1) leer(lista[pos + 1].id); };
   $('lFav').onclick = function () {
-    e.favorita = !e.favorita; this.textContent = e.favorita ? '⭐' : '☆';
-    SBC.from('diario_entradas').update({ favorita: e.favorita }).eq('id', id).then(function (r) { if (r.error) toast('⚠️ ' + r.error.message); });
+    var b = this; cambia(id, { favorita: !e.favorita }).then(function () { b.textContent = e.favorita ? '⭐' : '☆'; }, noGuarda);
   };
   $('lCop').onclick = function () { var u = location.origin + location.pathname + '?e=' + id; (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(function () { toast('🔗 Enlace copiado'); }, function () { prompt('Enlace:', u); }); };
   var otras = D.entradas.filter(function (x) { return x !== e && claveDia(x.fecha) === claveDia(e.fecha); });
@@ -624,10 +676,13 @@ function nueva(base) {
   editar(null, Object.assign({ id: uuid(), diario_id: dia, fecha: ahora.toISOString(), titulo: '', texto: '', etiquetas: [], personas: [], viaje_id: null, lugar: '', lat: null, lng: null, animo: null, favorita: false }, base || {}));
 }
 function aLocalInput(iso) { var d = new Date(iso); return { f: claveDia(d), h: dos(d.getHours()) + ':' + dos(d.getMinutes()) }; }
-function editar(id, nuevaE) {
-  var e = nuevaE || JSON.parse(JSON.stringify(D.porId[id]));
+function editar(id, nuevaE, borr) {
+  var e = nuevaE || JSON.parse(JSON.stringify(D.porId[id])), base = soloCols(borr && borr.base || e);
+  if (borr) Object.assign(e, borr.e);
   E = { e: e, nueva: !!nuevaE, fotos: (D.fotos[e.id] || []).map(function (f) { return Object.assign({}, f); }), quitadas: [],
     audios: ((D.audios || {})[e.id] || []).map(function (f) { return Object.assign({}, f); }), cambio: !!nuevaE && !!(nuevaE.titulo || nuevaE.texto), guardando: false, fechaTocada: !nuevaE };
+  E.base = JSON.parse(JSON.stringify(base));   // cómo estaba al abrirla: al guardar solo se envía lo que cambie
+  if (!nuevaE) trae();
   var li = aLocalInput(e.fecha), plantillas = D.config.plantillas || [];
   abrirCapa('<div class="hoja"><div class="hojaCab"><button class="ic" id="eCerrar" title="Guardar y cerrar (Esc)">✕</button>' +
     '<input type="date" id="eF" value="' + li.f + '"><input type="time" id="eH" value="' + li.h + '">' +
@@ -647,9 +702,9 @@ function editar(id, nuevaE) {
     '<label>Ánimo</label><div class="animos" id="eA">' + ANIMOS.map(function (a, i) { return '<button data-a="' + (i + 1) + '" class="' + (e.animo === i + 1 ? 'sel' : '') + '">' + a + '</button>'; }).join('') + '</div></div></div>' +
     '<div class="hojaPie"><small id="eEst">' + (E.nueva ? 'Entrada nueva' : 'Editada ' + new Date(e.editada || e.creada).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })) + '</small><span class="esp"></span>' +
     '<button class="btn sec" id="eCanc">Descartar</button><button class="btn" id="eG">💾 Guardar</button></div></div>');
-  var x = $('eX');
+  var x = $('eX'); E.f0 = $('eF').value; E.h0 = $('eH').value; E.x0 = borr ? null : x.innerHTML;
   try { document.execCommand('defaultParagraphSeparator', false, 'div'); } catch (er) {}
-  function marca() { E && (E.cambio = true); guardaBorrador(); }
+  function marca() { cambiado(); }
   $('eT').oninput = marca; x.oninput = marca;
   $('eF').onchange = $('eH').onchange = function () { E.fechaTocada = true; marca(); };
   if ($('eD')) $('eD').onchange = marca;
@@ -678,13 +733,13 @@ function editar(id, nuevaE) {
   if ($('eBorrar')) $('eBorrar').onclick = function () { if (confirm('¿Mandar esta entrada a la papelera? Podrás recuperarla en Ajustes.')) aPapelera(e.id); };
   $('eCerrar').onclick = function () { guardar(true); };
   $('eG').onclick = function () { guardar(true); };
-  $('eCanc').onclick = function () { if (!E.cambio || confirm('¿Descartar los cambios?')) { borraBorrador(); cerrarCapa(); } };
+  $('eCanc').onclick = function () { if (!E.cambio || confirm('¿Descartar los cambios?')) { borraBorrador(e.id); cerrarCapa(); } };
   ['fGal', 'fFil', 'fCam'].forEach(function (k) { $(k).onchange = function () { anadeFotos(Array.prototype.slice.call(this.files)); this.value = ''; }; });
   pintaEtqEditor(); pintaPerEditor();
   $('eV').onchange = function () { e.viaje_id = this.value || null; marca(); };
   $('eVN').onclick = function () { nuevoViaje(e, function (v) { var o = document.createElement('option'); o.value = v.id; o.textContent = '🧳 ' + v.nombre; $('eV').appendChild(o); $('eV').value = v.id; e.viaje_id = v.id; marca(); }); };
   pintaFotosEditor();
-  if (E.nueva) setTimeout(function () { (e.titulo ? x : $('eT')).focus(); }, 60);
+  if (E.nueva) setTimeout(function () { var a = e.titulo ? x : $('eT'); if (a && a.isConnected) a.focus(); }, 60);
 }
 function pintaEtqEditor() { pintaChips('eEtq', 'etiquetas', todasEtiquetas, 'Añadir etiqueta…'); }
 function pintaPerEditor() { pintaChips('ePer', 'personas', todasPersonas, 'Añadir persona…'); }
@@ -694,8 +749,8 @@ function pintaChips(cid, campo, fuente, ph) {
   var L = e[campo];
   c.innerHTML = L.map(function (t, i) { return '<span class="chip">' + (campo === 'personas' ? '👤 ' : '') + esc(t) + '<button data-i="' + i + '" title="Quitar">✕</button></span>'; }).join('') + '<input id="' + iid + '" placeholder="' + ph + '">';
   var inp = $(iid), sel = -1, rep = function () { pintaChips(cid, campo, fuente, ph); $(iid).focus(); };
-  c.onclick = function (ev) { var b = ev.target.closest('button[data-i]'); if (b) { L.splice(+b.dataset.i, 1); E.cambio = true; rep(); } };
-  function pon(t) { t = t.trim().replace(/^[#@]/, ''); if (t && L.indexOf(t) < 0) { L.push(t); E.cambio = true; } rep(); }
+  c.onclick = function (ev) { var b = ev.target.closest('button[data-i]'); if (b) { L.splice(+b.dataset.i, 1); cambiado(); rep(); } };
+  function pon(t) { t = t.trim().replace(/^[#@]/, ''); if (t && L.indexOf(t) < 0) { L.push(t); cambiado(); } rep(); }
   function sugs() {
     var v = norm(inp.value), old = c.querySelector('.sugs'); if (old) old.remove();
     if (!v) return;
@@ -710,7 +765,7 @@ function pintaChips(cid, campo, fuente, ph) {
     if (ev.key === 'ArrowDown' && s2.length) { ev.preventDefault(); sel = Math.min(sel + 1, s2.length - 1); sugs(); }
     else if (ev.key === 'ArrowUp' && s2.length) { ev.preventDefault(); sel = Math.max(sel - 1, 0); sugs(); }
     else if (ev.key === 'Enter' || ev.key === ',') { if (ev.ctrlKey || ev.metaKey) return; ev.preventDefault(); pon(sel >= 0 && s2[sel] ? s2[sel].dataset.t : inp.value); }
-    else if (ev.key === 'Backspace' && !inp.value && L.length) { L.pop(); E.cambio = true; rep(); }
+    else if (ev.key === 'Backspace' && !inp.value && L.length) { L.pop(); cambiado(); rep(); }
   };
   inp.onblur = function () { if (inp.value.trim()) pon(inp.value); setTimeout(function () { var o = c.querySelector('.sugs'); if (o) o.remove(); }, 150); };
 }
@@ -727,7 +782,7 @@ function menuPlantillas(b) {
     if (p.titulo && !$('eT').value) $('eT').value = p.titulo;
     var x = $('eX'); x.focus(); document.execCommand('insertHTML', false, limpiaHtml(p.texto || ''));
     (p.etiquetas || []).forEach(function (t) { if (E.e.etiquetas.indexOf(t) < 0) E.e.etiquetas.push(t); });
-    pintaEtqEditor(); E.cambio = true;
+    pintaEtqEditor(); cambiado();
   };
   setTimeout(function () { document.addEventListener('mousedown', function f(ev) { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener('mousedown', f); } }); }, 0);
 }
@@ -749,7 +804,7 @@ function pintaFotosEditor() {
     var ad = ev.target.closest('[data-ad]');
     if (ad) { if (ad.dataset.ad === 'pegar') pegarBoton(); else $(ad.dataset.ad).click(); return; }
     var q = ev.target.closest('[data-q]');
-    if (q) { var f = E.fotos.splice(+q.dataset.q, 1)[0]; if (!f._nueva) E.quitadas.push(f); E.cambio = true; pintaFotosEditor(); return; }
+    if (q) { var f = E.fotos.splice(+q.dataset.q, 1)[0]; if (!f._nueva) E.quitadas.push(f); cambiado(); pintaFotosEditor(); return; }
     var el = ev.target.closest('.f'); if (el) abrirVisor(E.fotos, +el.dataset.i, null);
   };
   var arrastra = -1;
@@ -759,7 +814,7 @@ function pintaFotosEditor() {
     el.ondragleave = function () { el.classList.remove('arr'); };
     el.ondrop = function (ev) {
       if (arrastra < 0) return; ev.preventDefault(); ev.stopPropagation();
-      var a = E.fotos.splice(arrastra, 1)[0]; E.fotos.splice(+el.dataset.i, 0, a); arrastra = -1; E.cambio = true; pintaFotosEditor();
+      var a = E.fotos.splice(arrastra, 1)[0]; E.fotos.splice(+el.dataset.i, 0, a); arrastra = -1; cambiado(); pintaFotosEditor();
     };
   });
 }
@@ -805,12 +860,12 @@ function anadeFotos(files, fechaSola) {
       fechas.sort(function (a, b) { return a - b; }); var f = fechas[0], act = new Date(E.e.fecha);
       // 📅 Si aún no has tocado la fecha (entrada nueva), se pone sola la de la foto/vídeo más antiguo; si ya la tocaste, solo se sugiere
       if (fechaSola || !E.fechaTocada) {
-        var li0 = aLocalInput(f.toISOString()); $('eF').value = li0.f; $('eH').value = li0.h; E.cambio = true; E.fechaTocada = true;
+        var li0 = aLocalInput(f.toISOString()); $('eF').value = li0.f; $('eH').value = li0.h; cambiado(); E.fechaTocada = true;
         if (!fechaSola) toast('📅 Fecha de la foto: ' + f.toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' }));
       }
       else if (claveDia(f) !== claveDia(act) || Math.abs(f - act) > 3 * 3600000) {
         $('eSug').innerHTML = '<div class="pend" style="margin:0 0 10px">📷 La foto es del ' + f.toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' }) + '.<button class="btn sec" id="eUsaF">Usar esa fecha</button></div>';
-        $('eUsaF').onclick = function () { var li = aLocalInput(f.toISOString()); $('eF').value = li.f; $('eH').value = li.h; E.cambio = true; $('eSug').innerHTML = ''; };
+        $('eUsaF').onclick = function () { var li = aLocalInput(f.toISOString()); $('eF').value = li.f; $('eH').value = li.h; cambiado(); $('eSug').innerHTML = ''; };
       }
     }
     if (!ed.preparando && ed.alTerminar) { var cerrar = ed.alTerminar.cerrar; ed.alTerminar = null; guardar(cerrar); }
@@ -869,7 +924,7 @@ function aJpeg(img, max, cal) {
   var w = img.width, h = img.height, k = Math.min(1, max / Math.max(w, h));
   var cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
   var cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
-  return new Promise(function (ok) { cv.toBlob(function (b) { ok({ blob: b, w: cv.width, h: cv.height }); }, 'image/jpeg', cal); });
+  return new Promise(function (ok, ko) { cv.toBlob(function (b) { if (b) ok({ blob: b, w: cv.width, h: cv.height }); else ko(new Error('no se ha podido preparar la imagen')); }, 'image/jpeg', cal); });
 }
 function prepararFoto(file, original) {
   return Promise.all([cargaImagen(file), leeExif(file)]).then(function (r) {
@@ -877,8 +932,9 @@ function prepararFoto(file, original) {
     return aJpeg(img, 360, 0.72).then(function (mini) {
       var w = img.width, h = img.height;
       var vale = original || (/jpe?g/i.test(file.type) && file.size < 900000 && Math.max(w, h) <= 2600);
-      if (vale) return { mini: mini.blob, grande: file, ancho: w, alto: h, exif: exif };
-      return aJpeg(img, 2560, 0.86).then(function (g) { return { mini: mini.blob, grande: g.blob, ancho: g.w, alto: g.h, exif: exif }; });
+      var cierra = function () { if (img.close) img.close(); };   // suelta la memoria: con muchas fotos del móvil se nota
+      if (vale) { cierra(); return { mini: mini.blob, grande: file, ancho: w, alto: h, exif: exif }; }
+      return aJpeg(img, 2560, 0.86).then(function (g) { cierra(); return { mini: mini.blob, grande: g.blob, ancho: g.w, alto: g.h, exif: exif }; });
     });
   });
 }
@@ -984,7 +1040,7 @@ function aquiEstoy() {
   if (!navigator.geolocation) { toast('Este aparato no da la ubicación'); return; }
   toast('📍 Buscando dónde estás…');
   navigator.geolocation.getCurrentPosition(function (p) {
-    if (!E) return; E.e.lat = p.coords.latitude; E.e.lng = p.coords.longitude; E.cambio = true; ponLugarDe(E.e.lat, E.e.lng, false);
+    if (!E) return; E.e.lat = p.coords.latitude; E.e.lng = p.coords.longitude; cambiado(); ponLugarDe(E.e.lat, E.e.lng, false);
   }, function () { toast('No he podido saber dónde estás (¿permiso de ubicación?)'); }, { enableHighAccuracy: true, timeout: 12000 });
 }
 function ponLugarDe(lat, lng, soloSiVacio) {
@@ -993,7 +1049,7 @@ function ponLugarDe(lat, lng, soloSiVacio) {
     var a = j.address || {}, nom = j.name || a.amenity || a.shop || a.tourism || a.leisure || '';
     var sitio = a.village || a.town || a.city || a.municipality || '';
     var txt = [nom, nom ? sitio : ((a.road ? a.road + ', ' : '') + sitio)].filter(Boolean).join(', ') || j.display_name || '';
-    if (!soloSiVacio || !$('eL').value.trim()) { $('eL').value = txt; E.cambio = true; }
+    if (!soloSiVacio || !$('eL').value.trim()) { $('eL').value = txt; cambiado(); }
     toast('📍 ' + (txt || 'Ubicación guardada'));
   }).catch(function () { toast('📍 Ubicación guardada (sin nombre del sitio)'); });
 }
@@ -1002,118 +1058,110 @@ function ponLugarDe(lat, lng, soloSiVacio) {
 function leeEditor() {
   var e = E.e;
   e.titulo = $('eT').value.trim();
-  e.texto = limpiaHtml($('eX').innerHTML);
+  if (E.nueva || $('eX').innerHTML !== E.x0) e.texto = limpiaHtml($('eX').innerHTML);
   var f = $('eF').value, h = $('eH').value || '12:00';
-  if (f) { var p = f.split('-'), hh = h.split(':'); e.fecha = new Date(+p[0], +p[1] - 1, +p[2], +hh[0], +hh[1]).toISOString(); }
+  if (f && (f !== E.f0 || $('eH').value !== E.h0)) {   // si no se toca, se quedan también los segundos
+    var p = f.split('-'), hh = h.split(':'); e.fecha = new Date(+p[0], +p[1] - 1, +p[2], +hh[0], +hh[1]).toISOString();
+  }
   if ($('eD')) e.diario_id = $('eD').value;
   e.lugar = $('eL').value.trim();
   return e;
 }
+function soloCols(e) { var o = {}; COLS.forEach(function (k) { o[k] = e[k] === undefined ? null : e[k]; }); return o; }
+function cambiado() { if (!E) return; E.cambio = true; guardaBorrador(); }
+function noGuarda(er) { toast('⚠️ No se ha podido guardar en este aparato: ' + (er.message || er), 5000); }
+/* Guarda en el aparato y cierra; el envío a la nube va por detrás (motor.js) */
 function guardar(cerrar) {
   if (!E || E.guardando) return;
   if (E.preparando) { E.alTerminar = { cerrar: cerrar }; toast('⏳ Preparando las fotos: se guarda solo al terminar'); return; }
-  var e = leeEditor();
-  var vacia = !e.titulo && !plano(e) && !E.fotos.length && !(E.audios || []).length;
-  if (E.nueva && vacia) { borraBorrador(); cerrarCapa(); return; }
-  if (VOZ && VOZ.rec) { toast('🎙 Primero para la grabación'); return; }
-  if (!E.cambio && !E.quitadas.length) { borraBorrador(); if (cerrar) { var id0 = e.id; cerrarCapa(); leer(id0); } return; }
-  E.guardando = true; $('eG').disabled = true; $('eEst').textContent = '💾 Guardando…';
-  var ed = E, fila = { id: e.id, diario_id: e.diario_id, fecha: e.fecha, titulo: e.titulo, texto: e.texto, etiquetas: e.etiquetas || [], lugar: e.lugar, lat: e.lat, lng: e.lng, animo: e.animo, favorita: !!e.favorita, personas: e.personas || [], viaje_id: e.viaje_id || null, enlace: e.enlace || null, editada: new Date().toISOString() };
-  var anio = new Date(e.fecha).getFullYear();
-  SBC.from('diario_entradas').upsert(fila).select().then(function (r) {
-    if (r.error) throw new Error(r.error.message);
-    var guardada = r.data[0];
-    // fotos quitadas
-    var quitar = ed.quitadas;
-    var pQ = quitar.length ? SBC.from('diario_fotos').delete().in('id', quitar.map(function (f) { return f.id; })).then(function () {
-      var rutas = quitar.map(function (f) { return f.mini; }).filter(Boolean);
-      if (rutas.length) SBC.storage.from(BUCKET).remove(rutas);
-      var ds = quitar.filter(function (f) { return f.drive_id; }).map(function (f) { return { accion: 'papelera', file_id: f.drive_id }; });
-      if (ds.length) ayudante(ds).catch(function () {});
-      quitar.forEach(function (f) { pendientes('delete', f.id); });
-    }) : Promise.resolve();
-    // fotos nuevas: miniatura a Supabase, original a la cola para Drive
-    var nuevas = ed.fotos.filter(function (f) { return f._nueva; }), hechas = 0;
-    var pN = nuevas.reduce(function (p, f) {
-      return p.then(function () {
-        var ruta = anio + '/' + e.id + '/' + f.id + '.jpg';
-        return SBC.storage.from(BUCKET).upload(ruta, f._mini, { contentType: 'image/jpeg', upsert: true }).then(function (u) {
-          if (u.error) throw new Error('Miniatura: ' + u.error.message);
-          f.mini = ruta;
-          return pendientes('put', { foto_id: f.id, anio: anio, nombre: f.nombre, mime: f.mime, blob: f._grande });
-        }).then(function () {
-          return SBC.from('diario_fotos').insert({ id: f.id, entrada_id: e.id, mini: f.mini, nombre: f.nombre, mime: f.mime, ancho: f.ancho, alto: f.alto, tam: f.tam, orden: ed.fotos.indexOf(f) });
-        }).then(function (x) {
-          if (x.error) throw new Error(x.error.message);
-          delete f._nueva; hechas++; if ($('eEst') && E === ed) $('eEst').textContent = '💾 Fotos ' + hechas + ' de ' + nuevas.length + '…';
-        });
-      });
-    }, Promise.resolve());
-    var pA = guardaAudios(ed, e, anio);   // 🎙 notas de voz (extras.js)
-    return Promise.all([pQ, pN, pA]).then(function () {
-      var cambiosOrden = ed.fotos.map(function (f, i) { return f.orden !== i && !f._nueva ? SBC.from('diario_fotos').update({ orden: i }).eq('id', f.id) : null; }).filter(Boolean);
-      ed.fotos.forEach(function (f, i) { f.orden = i; });
-      return Promise.all(cambiosOrden);
-    }).then(function () { return guardada; });
+  if (VOZ && VOZ.rec) { VOZ.alParar = function () { guardar(cerrar); }; pararGrabacion(); return; }   // se para la nota de voz, se añade y se guarda
+  acabaDictado();
+  var ed = E, e = leeEditor(), audios = ed.audios || [];
+  var vacia = !plano(e) && !ed.fotos.length && !audios.length && (!e.titulo || e.titulo === ed.tituloPuesto);
+  if (ed.nueva && vacia) { borraBorrador(e.id); cerrarCapa(); return; }
+  var v = {}, quita = ed.quitadas.concat(ed.audQuit || []), orden = [], filas = [], anio = new Date(e.fecha).getFullYear();
+  e.favorita = !!e.favorita; e.etiquetas = e.etiquetas || []; e.personas = e.personas || [];
+  COLS.forEach(function (k) { if (ed.nueva || !igual(k, e[k], ed.base[k])) v[k] = e[k] === undefined ? null : e[k]; });
+  ed.fotos.forEach(function (f, i) {
+    if (!f._nueva) { if (f.orden !== i) orden.push({ id: f.id, orden: i }); return; }
+    filas.push({ f: f, blob: f._grande, mini: f._mini, fila: { id: f.id, entrada_id: e.id, mini: anio + '/' + e.id + '/' + f.id + '.jpg', nombre: f.nombre, mime: f.mime, ancho: f.ancho || null, alto: f.alto || null, tam: f.tam || null, orden: i } });
+  });
+  audios.forEach(function (f, i) {   // 🎙 notas de voz: en la misma tabla, sin miniatura y a partir del 1000
+    if (!f._nueva) { if (f.orden !== 1000 + i) orden.push({ id: f.id, orden: 1000 + i }); return; }
+    filas.push({ f: f, blob: f._blob, mini: null, fila: { id: f.id, entrada_id: e.id, mini: null, nombre: f.nombre, mime: f.mime, ancho: f.ancho || null, alto: null, tam: f.tam || null, orden: 1000 + i } });
+  });
+  if (!Object.keys(v).length && !quita.length && !orden.length && !filas.length) { borraBorrador(e.id); var id0 = e.id; cerrarCapa(); if (cerrar && !MOTOR.sinRed) leer(id0); return; }
+  ed.guardando = true; $('eG').disabled = true; $('eEst').textContent = '💾 Guardando…';
+  filas.reduce(function (p, x) {   // primero, los originales a salvo en el aparato (luego suben a Drive)
+    return p.then(function () { return pendientes('put', { foto_id: x.f.id, anio: anio, nombre: x.f.nombre, mime: x.f.mime, blob: x.blob, cuando: Date.now() }); });
+  }, Promise.resolve()).then(function () {
+    return cambia(e.id, v, { nueva: ed.nueva, antes: ed.base, quita: quita, orden: orden, fotos: filas.map(function (x) { return { fila: x.fila, mini: x.mini }; }) });
   }).then(function (g) {
-    Object.keys(g).forEach(function (k) { e[k] = g[k]; });
-    delete e._plano;
-    var vieja = D.porId[e.id];
-    if (vieja) { Object.keys(g).forEach(function (k) { vieja[k] = g[k]; }); delete vieja._plano; }
-    else { D.porId[e.id] = e; D.entradas.push(e); D.todas.push(e); }
-    D.fotos[e.id] = ed.fotos.map(function (f) { return { id: f.id, entrada_id: e.id, drive_id: f.drive_id || null, mini: f.mini, nombre: f.nombre, mime: f.mime, ancho: f.ancho, alto: f.alto, orden: f.orden }; });
-    apuntaTiempo(D.porId[e.id] || e, true);   // ☀️ el tiempo que hacía (si tiene lugar), sin esperar
-    if (!D.fotos[e.id].length) delete D.fotos[e.id];
-    D.audios[e.id] = ed.audios.map(function (f) { return { id: f.id, entrada_id: e.id, drive_id: f.drive_id || null, mini: null, nombre: f.nombre, mime: f.mime, ancho: f.ancho, orden: f.orden }; });
-    if (!D.audios[e.id].length) delete D.audios[e.id];
-    borraBorrador();
-    toast('✅ Guardada');
-    if (E === ed) { cerrarCapa(); if (!cerrar) leer(e.id); }
+    filas.forEach(function (x) { delete x.f._nueva; });
+    borraBorrador(e.id);
+    toast(MOTOR.sinRed || !navigator.onLine || MOTOR.error === 'red' ? '✅ Guardada en este aparato. Se envía sola al volver la conexión.' : '✅ Guardada', MOTOR.sinRed ? 4500 : 0);
+    apuntaTiempo(g, true);   // ☀️ el tiempo que hacía (si tiene lugar), sin esperar
+    if (E === ed) { cerrarCapa(); if (!cerrar && !MOTOR.sinRed) leer(e.id); }
     ir(D.vista, true);
-    subirPendientes();
   }).catch(function (er) {
-    ed.guardando = false;
-    if ($('eG')) { $('eG').disabled = false; $('eEst').textContent = '⚠️ No se ha guardado: ' + (er.message || er); }
+    ed.guardando = false; console.warn('Guardar:', er);
+    if ($('eG') && E === ed) { $('eG').disabled = false; $('eEst').textContent = '⚠️ No se ha guardado: ' + (er.message || er); }
     toast('⚠️ No se ha guardado. Tu texto sigue aquí; prueba otra vez.', 5000);
   });
 }
+/* Una entrada en la papelera no puede seguir viéndose con su enlace público */
+function dejaDeVerse(e) {
+  if (!e.compartida) return;
+  quitaCompartida(e.compartida).then(function () { return cambia(e.id, { compartida: null }); }).catch(function () { toast('⚠️ No he podido quitar su enlace público. Recupérala y pulsa 📤 › Dejar de compartir.', 7000); });
+}
 function borrarRapido(card) {
-  var id = card.dataset.id;
+  var id = card.dataset.id, e = D.porId[id];
   card.style.opacity = '.4';
-  SBC.from('diario_entradas').update({ borrada: new Date().toISOString() }).eq('id', id).then(function (r) {
-    if (r.error) { card.style.opacity = ''; toast('⚠️ ' + r.error.message); return; }
-    var e = D.porId[id]; if (e) e.borrada = new Date().toISOString();
-    D.entradas = D.entradas.filter(function (x) { return x.id !== id; });
+  cambia(id, { borrada: new Date().toISOString() }).then(function () {
     card.remove();   // sin repintar la lista: te quedas donde estabas
-    toast('🗑️ A la papelera (Ajustes › Papelera para recuperarla)', 4000);
-  });
+    toast('🗑️ A la papelera (Ajustes › Papelera para recuperarla)', 4000); dejaDeVerse(e);
+  }, function (er) { card.style.opacity = ''; noGuarda(er); });
 }
 function aPapelera(id) {
-  SBC.from('diario_entradas').update({ borrada: new Date().toISOString() }).eq('id', id).then(function (r) {
-    if (r.error) { toast('⚠️ ' + r.error.message); return; }
-    var e = D.porId[id]; e.borrada = new Date().toISOString();
-    D.entradas = D.entradas.filter(function (x) { return x.id !== id; });
-    borraBorrador(); cerrarCapa(); ir(D.vista, true); toast('🗑️ A la papelera (Ajustes › Papelera para recuperarla)', 4000);
-  });
+  var e = D.porId[id];
+  cambia(id, { borrada: new Date().toISOString() }).then(function () {
+    borraBorrador(id); cerrarCapa(); ir(D.vista, true); toast('🗑️ A la papelera (Ajustes › Papelera para recuperarla)', 4000); dejaDeVerse(e);
+  }, noGuarda);
 }
 
-/* --- borrador por si se cierra la app a medias --- */
-var guardaBorrador = debounce(function () {
-  if (!E || !$('eX')) return;
-  try { localStorage.setItem('diario-borrador', JSON.stringify({ e: Object.assign({}, E.e, { titulo: $('eT').value, texto: $('eX').innerHTML, lugar: $('eL').value }), nueva: E.nueva, cuando: Date.now() })); } catch (er) {}
-}, 700);
-function borraBorrador() { localStorage.removeItem('diario-borrador'); }
-function revisarBorrador() {
-  var b; try { b = JSON.parse(localStorage.getItem('diario-borrador') || 'null'); } catch (er) {}
-  if (!b || !b.e) return;
-  var v = $('vista');
-  v.insertAdjacentHTML('afterbegin', '<div class="pend" id="borr">📝 Tienes una entrada sin guardar' + (b.e.titulo ? ': «' + esc(b.e.titulo) + '»' : '') + '.<button class="btn" id="bRec">Recuperar</button><button class="btn sec" id="bTir">Tirar</button></div>');
-  $('bRec').onclick = function () {
-    borraBorrador(); $('borr').remove();
-    if (b.nueva || !D.porId[b.e.id]) editar(null, b.e);
-    else { editar(b.e.id); $('eT').value = b.e.titulo || ''; $('eX').innerHTML = limpiaHtml(b.e.texto); $('eL').value = b.e.lugar || ''; E.cambio = true; }
-  };
-  $('bTir').onclick = function () { borraBorrador(); $('borr').remove(); };
+/* --- borrador por si se cierra la app a medias: uno por entrada, con todos sus datos menos las fotos --- */
+var BORR = 'diario-borrador';
+function escribeBorrador() {
+  if (!E || !$('eX') || !E.cambio) return;
+  var e = Object.assign(soloCols(E.e), { id: E.e.id, titulo: $('eT').value, texto: $('eX').innerHTML, lugar: $('eL').value }), f = $('eF').value, h = $('eH').value || '12:00';
+  if ($('eD')) e.diario_id = $('eD').value;
+  if (f && (f !== E.f0 || h !== E.h0)) { var d = new Date(f + 'T' + h); if (!isNaN(d)) e.fecha = d.toISOString(); }
+  try { localStorage.setItem(BORR + '-' + e.id, JSON.stringify({ e: e, base: E.base, nueva: E.nueva, tituloPuesto: E.tituloPuesto, cuando: Date.now() })); } catch (er) {}
+}
+var guardaBorrador = debounce(escribeBorrador, 500);
+document.addEventListener('visibilitychange', function () { if (document.hidden) escribeBorrador(); });   // al salir de la app, sin esperar
+window.addEventListener('pagehide', escribeBorrador);
+function borraBorrador(id) { try { localStorage.removeItem(BORR + '-' + id); } catch (er) {} }
+function borradores() {
+  var L = [];
+  for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf(BORR) === 0) try { var b = JSON.parse(localStorage.getItem(k)); if (b && b.e && b.e.id) { b.k = k; L.push(b); } } catch (er) {} }
+  return L.filter(function (b) {
+    var ya = D.porId[b.e.id], tx = planoDe(b.e.texto), nada = !tx && (!b.e.titulo || b.e.titulo === b.tituloPuesto);
+    if ((b.nueva && nada) || (ya && COLS.every(function (c) { return c === 'texto' ? planoDe(ya.texto) === tx : !(c in b.e) || igual(c, ya[c], b.e[c]); }))) { localStorage.removeItem(b.k); return false; }
+    return true;
+  }).sort(function (a, b) { return a.cuando - b.cuando; });
+}
+function pintaBorradores(v) {
+  borradores().forEach(function (b) {
+    var t = b.e.titulo || planoDe(b.e.texto).slice(0, 40), el = document.createElement('div'); el.className = 'pend borr';
+    el.innerHTML = '📝 ' + (b.nueva ? 'Tienes una entrada sin guardar' : 'Tienes cambios sin guardar en una entrada') + (t ? ': «' + esc(t) + '»' : '') + '.<button class="btn">Recuperar</button><button class="btn sec">Tirar</button>';
+    v.insertBefore(el, v.firstChild); var bs = el.querySelectorAll('button');
+    bs[0].onclick = function () {
+      el.remove(); if (b.nueva && !D.porId[b.e.id]) editar(null, b.e); else editar(b.e.id, null, b);
+      cambiado(); if (b.k === BORR) localStorage.removeItem(b.k); escribeBorrador();
+    };
+    bs[1].onclick = function () { if (!confirm('¿Tirar lo que habías escrito? No se puede recuperar.')) return; localStorage.removeItem(b.k); el.remove(); };
+  });
 }
 
 /* ===================== Fotos grandes (Drive por el Ayudante) ===================== */
@@ -1157,7 +1205,7 @@ function cargaGrande_(f) {
           var x = res[0]; if (!x || x.error) throw new Error(x ? x.error : 'sin respuesta');
           var bin = atob(x.datos), arr = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
           var b = new Blob([arr], { type: x.mime || 'image/jpeg' });
-          if (c) c.put(clave, new Response(b, { headers: { 'Content-Type': b.type } }));
+          if (c) c.put(clave, new Response(b, { headers: { 'Content-Type': b.type } })).then(function () { return c.keys(); }).then(function (ks) { return Promise.all(ks.slice(0, Math.max(0, ks.length - 250)).map(function (k) { return c.delete(k); })); }).catch(function () {});   // las 250 últimas: si no, crece sin fin
           return b;
         });
       });
@@ -1187,7 +1235,7 @@ function pintaVisor() {
   if (f.ancho && f.alto) { var k = Math.min(innerWidth / f.ancho, innerHeight / f.alto); img.style.width = Math.round(f.ancho * k) + 'px'; img.style.height = Math.round(f.alto * k) + 'px'; }
   else { img.style.width = ''; img.style.height = ''; }
   info.textContent = (VIS.fotos.length > 1 ? (VIS.i + 1) + ' / ' + VIS.fotos.length + ' · ' : '') + 'Cargando la foto grande…';
-  if (!mini && f.mini) pideUrls([f.mini]).then(function () { if (VIS && VIS.fotos[VIS.i] === f && !img.dataset.g) img.src = URLS[f.mini] || ''; });
+  if (!mini && f.mini) traeMinis([f.mini]).then(function () { if (VIS && VIS.fotos[VIS.i] === f && !img.dataset.g) img.src = URLS[f.mini] || ''; });
   img.dataset.g = ''; if (VIS.z) VIS.z.poner(1, 0, 0);
   var yo = f, esVid = /^video\//.test(f.mime || '');
   var vv = $('visor').querySelector('video'); if (vv) vv.remove();
@@ -1289,46 +1337,62 @@ function idb() {
   }));
 }
 function pendientes(op, x) {
+  var lee = op === 'get' || op === 'all' || op === 'count';
   return idb().then(function (db) {
     return new Promise(function (ok, ko) {
-      var tx = db.transaction('pend', op === 'get' || op === 'all' || op === 'count' ? 'readonly' : 'readwrite'), st = tx.objectStore('pend'), rq;
+      var tx = db.transaction('pend', lee ? 'readonly' : 'readwrite'), st = tx.objectStore('pend'), rq;
       if (op === 'put') rq = st.put(x); else if (op === 'get') rq = st.get(x); else if (op === 'delete') rq = st.delete(x); else if (op === 'count') rq = st.count(); else rq = st.getAll();
-      rq.onsuccess = function () { ok(rq.result); }; rq.onerror = function () { ko(rq.error); };
+      tx.oncomplete = function () { ok(rq.result); }; tx.onerror = tx.onabort = function () { ko(tx.error || rq.error || new Error('error')); };
     });
-  }).catch(function () { return op === 'count' ? 0 : op === 'all' ? [] : null; });
+  }).catch(function (e) {
+    if (op === 'put') throw new Error(e && e.name === 'QuotaExceededError' ? 'no queda sitio en este aparato para la foto' : 'este aparato no deja guardar la foto (' + (e && e.message || e) + ')');   // antes se callaba y el original se perdía
+    return op === 'count' ? 0 : op === 'all' ? [] : null;
+  });
 }
 function contarPendientes() { return pendientes('count'); }
-var SUBIENDO = false;
+var SUBIENDO = false, FALLO_DRIVE = {};
 function subirPendientes(aviso) {
-  if (SUBIENDO || !navigator.onLine) return;
+  if (SUBIENDO || !navigator.onLine || MOTOR.sinRed || !MOTOR.abierto) return;
   SUBIENDO = true;
-  pendientes('all').then(function (ls) {
-    if (!ls.length) { SUBIENDO = false; return; }
-    var bien = 0, err = '';
-    return ls.reduce(function (p, x) {
-      return p.then(function () {
-        if (err) return;
-        var grande = /^video/.test(x.mime || '') || (x.blob && x.blob.size > 15 * 1024 * 1024);
-        return (grande ? subeVideo(x) : aBase64(x.blob).then(function (b64) {
-          return ayudante([{ accion: 'diarioSubir', id: x.foto_id, nombre: x.nombre || (x.foto_id + '.jpg'), mime: x.mime || 'image/jpeg', anio: x.anio, datos: b64 }]);
-        })).then(function (res) {
-          var did = res[0] && res[0].drive_id; if (!did) throw new Error((res[0] && res[0].error) || 'sin id de Drive');
-          return SBC.from('diario_fotos').update({ drive_id: did }).eq('id', x.foto_id).then(function (u) {
-            if (u.error) throw new Error(u.error.message);
-            [D.fotos, D.audios || {}].forEach(function (M) { Object.keys(M).forEach(function (k) { M[k].forEach(function (f) { if (f.id === x.foto_id) f.drive_id = did; }); }); });
-            bien++;
-            return pendientes('delete', x.foto_id);
-          });
-        }).catch(function (er) { err = er.message || String(er); });
+  var trabajo = function (cerrojo) {
+    if (cerrojo === null) return;   // ya lo está haciendo otra pestaña
+    return pendientes('all').then(function (ls) {
+      // las de entradas que aún no están en la nube, después; y las que ya han fallado, al final, para que una mala no pare a las demás
+      ls = ls.filter(function (x) { return !enCola(x.foto_id); }).sort(function (a, b) { return (FALLO_DRIVE[a.foto_id] || 0) - (FALLO_DRIVE[b.foto_id] || 0); });
+      if (!ls.length) return;
+      var bien = 0, seguidos = 0, err = '';
+      return ls.reduce(function (p, x) {
+        return p.then(function () {
+          if (seguidos >= 2) return;   // dos seguidas mal: es Drive o la conexión, no la foto
+          return subeUna(x).then(function (hecha) { seguidos = 0; delete FALLO_DRIVE[x.foto_id]; if (hecha) bien++; }).catch(function (er) { seguidos++; FALLO_DRIVE[x.foto_id] = (FALLO_DRIVE[x.foto_id] || 0) + 1; err = er.message || String(er); });
+        });
+      }, Promise.resolve()).then(function () {
+        if (err) { if (aviso) toast('⚠️ Drive: ' + err, 6000); console.warn('Fotos a Drive:', err); }
+        else if ($('pendB')) $('pendB').remove();
+        if (bien) guardaCopia();
+        if (bien && aviso) toast('☁️ ' + bien + (bien === 1 ? ' foto subida' : ' fotos subidas') + ' a tu Drive');
       });
-    }, Promise.resolve()).then(function () {
-      SUBIENDO = false;
-      var b = $('pendB');
-      if (err) { if (aviso) toast('⚠️ Drive: ' + err, 6000); console.warn('Fotos a Drive:', err); }
-      else if (b) b.remove();
-      if (bien && aviso) toast('☁️ ' + bien + (bien === 1 ? ' foto subida' : ' fotos subidas') + ' a tu Drive');
     });
-  }).catch(function () { SUBIENDO = false; });
+  };
+  (navigator.locks ? navigator.locks.request('diario-drive', { ifAvailable: true }, trabajo) : trabajo()).catch(function (e) { console.warn(e); }).then(function () { SUBIENDO = false; });
+}
+function subeUna(x) {
+  if (!x.blob) return pendientes('delete', x.foto_id);
+  var grande = /^video/.test(x.mime || '') || x.blob.size > 15 * 1024 * 1024;
+  var sube = x.drive_id ? Promise.resolve([{ drive_id: x.drive_id }]) : grande ? subeVideo(x) : aBase64(x.blob).then(function (b64) {
+    return ayudante([{ accion: 'diarioSubir', id: x.foto_id, nombre: x.nombre || (x.foto_id + '.jpg'), mime: x.mime || 'image/jpeg', anio: x.anio, datos: b64 }]);
+  });
+  return sube.then(function (res) {
+    var did = res[0] && res[0].drive_id; if (!did) throw new Error((res[0] && res[0].error) || 'sin id de Drive');
+    // si se corta justo aquí, se recuerda que ya está en Drive para no subirla dos veces
+    return (x.drive_id ? Promise.resolve() : pendientes('put', Object.assign({}, x, { drive_id: did })).catch(function () {})).then(function () {
+      return llama(SBC.from('diario_fotos').update({ drive_id: did }).eq('id', x.foto_id).select('id'));
+    }).then(function (u) {
+      if (!u.length && Date.now() - (x.cuando || 0) < 7 * 864e5) return false;   // su entrada aún no está en la nube: se queda esperando
+      [D.fotos, D.audios].forEach(function (M) { Object.keys(M).forEach(function (k) { M[k].forEach(function (f) { if (f.id === x.foto_id) f.drive_id = did; }); }); });
+      return pendientes('delete', x.foto_id).then(function () { return true; });
+    });
+  });
 }
 
 /* 🎬 Vídeos sin miniatura (los de Diarium): se la pido a Drive y la guardo, una vez */
@@ -1404,42 +1468,56 @@ function subeVideo(x) {
    5 fallos seguidos = hay que volver a entrar con Google. Recién entrado con Google (10 min) no se pide y se puede poner otra
    sin saber la antigua. En D.config.pin solo queda una marca de que hay contraseña. */
 function entrarGoogle() { return SBC.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } }); }
-function pedirCandado(abrir) {
-  var c = $('candado'), cab = '<div class="logoG">📔</div><h1>Mi Diario</h1>';
-  if (!D.config.pin) { abrir(); return; }
-  function abre() { c.style.display = 'none'; c.innerHTML = ''; abrir(); }
+function apuntaPin() { var p = D.config.pin; try { if (p) localStorage.setItem('diario-pin', p.tipo === '1' ? '1' : 'a'); else localStorage.removeItem('diario-pin'); } catch (e) {} }   // solo si hay contraseña y si es de números
+var CAB_CANDADO = '<div class="logoG">📔</div><h1>Mi Diario</h1>';
+function pintaCandado(numerica) {
+  var c = $('candado'); c.style.display = '';
+  c.innerHTML = CAB_CANDADO + '<form id="fPin"><label for="iPin">Contraseña</label><input id="iPin" type="password" autocomplete="current-password" inputmode="' + (numerica ? 'numeric' : 'text') + '"><button id="pinOk">🔓 Desbloquear diario</button><div class="err" id="pinErr"></div></form>' +
+    '<button class="olvido" id="pinOlv">¿La has olvidado? Entrar con Google</button>';
+  $('fPin').onsubmit = function (ev) { ev.preventDefault(); };
+  $('pinOlv').onclick = entrarGoogle;
+  setTimeout(function () { if ($('iPin')) $('iPin').focus(); }, 50);
+}
+/* abrir: lo que se hace al acertar (el candado se quita cuando termina). estado: la respuesta de diario_abrir sin contraseña, si ya se ha pedido */
+function pedirCandado(abrir, estado) {
+  var c = $('candado'), hecho = false;
+  if (!estado && !D.config.pin) { abrir(); return; }
+  function abre(d) {
+    if (hecho) return; hecho = true;
+    if ($('pinOk')) { $('pinOk').disabled = true; $('pinOk').textContent = 'Abriendo…'; }
+    (d && d.llave ? llaveDe(d.llave).then(function (k) { MOTOR.llave = k; }) : Promise.resolve()).catch(function (e) { console.warn('Llave:', e); }).then(abrir).then(function () { c.style.display = 'none'; c.innerHTML = ''; });
+  }
   function fallo() {
-    c.innerHTML = cab + '<p>No he podido comprobar la contraseña. Mira si tienes conexión.</p><button id="pinRe">Reintentar</button>';
-    $('pinRe').onclick = function () { pedirCandado(abrir); };
+    c.innerHTML = CAB_CANDADO + '<p>No he podido comprobar la contraseña. Mira si tienes conexión.</p><button id="pinRe">Reintentar</button>';
+    $('pinRe').onclick = function () { if (estado) location.reload(); else pedirCandado(abrir); };
   }
   function bloqueado() {
     c.innerHTML = '<div class="logoG">🔒</div><h1>Demasiados intentos</h1><p>Por seguridad, vuelve a entrar con tu cuenta de Google.</p><button id="pinG">Entrar con Google</button>';
     $('pinG').onclick = entrarGoogle;
   }
-  c.style.display = ''; c.innerHTML = cab + '<p>Un momento…</p>';
-  SBC.rpc('mt_diario_pin_estado').then(function (r) {
-    var e = r.data;
-    if (r.error || !e) { fallo(); return; }
-    if (!e.definido) { delete D.config.pin; abre(); return; }
-    if (e.reciente) { SBC.rpc('mt_diario_pin_google').then(abre, abre); return; }
-    if (e.bloqueado) { bloqueado(); return; }
-    c.innerHTML = cab + '<form id="fPin"><label for="iPin">Contraseña</label><input id="iPin" type="password" autocomplete="current-password" inputmode="' + (e.numerica ? 'numeric' : 'text') + '"><button id="pinOk">🔓 Desbloquear diario</button><div class="err" id="pinErr"></div></form>' +
-      '<button class="olvido" id="pinOlv">¿La has olvidado? Entrar con Google</button>';
-    var i = $('iPin'); setTimeout(function () { i.focus(); }, 50);
-    $('pinOlv').onclick = entrarGoogle;
+  function form(numerica) {
+    if (!$('iPin')) pintaCandado(numerica);
+    var i = $('iPin');
     $('fPin').onsubmit = function (ev) {
       ev.preventDefault(); if (!i.value || $('pinOk').disabled) return;
       $('pinOk').disabled = true; $('pinErr').textContent = '';
-      SBC.rpc('mt_diario_pin_comprobar', { p_pin: i.value }).then(function (x) {
-        var res = x.error ? '' : String(x.data);
-        if (res === 'ok') { abre(); return; }
-        if (res === 'bloqueado') { bloqueado(); return; }
-        $('pinOk').disabled = false;
-        if (!res) { $('pinErr').textContent = 'No he podido comprobarla. Mira si tienes conexión.'; return; }
-        $('pinErr').textContent = pinMal(res); i.value = ''; i.focus();
-      }, function () { $('pinOk').disabled = false; $('pinErr').textContent = 'No he podido comprobarla. Mira si tienes conexión.'; });
+      var sinRed = function () { if (hecho || !$('pinOk')) return; $('pinOk').disabled = false; $('pinErr').textContent = 'No he podido comprobarla. Mira si tienes conexión.'; };
+      conTope(llama(SBC.rpc('diario_abrir', { p_pin: i.value })), 20000).then(function (x) {
+        if (hecho) return;
+        if (x.r === 'ok') { abre(x); return; }
+        if (x.r === 'bloqueado') { bloqueado(); return; }
+        $('pinOk').disabled = false; $('pinErr').textContent = pinMal(x.r); i.value = ''; i.focus();
+      }).catch(sinRed);
     };
-  }, fallo);
+  }
+  c.style.display = '';
+  if ($('iPin') || D.config.pin) form(D.config.pin && D.config.pin.tipo === '1'); else c.innerHTML = CAB_CANDADO + '<p>Un momento…</p>';
+  (estado || llama(SBC.rpc('diario_abrir', { p_pin: null }))).then(function (e) {
+    if (hecho || c.style.display === 'none') return;
+    if (e.r === 'ok') { if (!e.definido) delete D.config.pin; abre(e); }
+    else if (e.r === 'bloqueado') bloqueado();
+    else form(e.numerica);
+  }, function () { setTimeout(function () { if (!hecho && !$('iPin') && c.style.display !== 'none') fallo(); }, 1000); });
 }
 function pinMal(res) { var n = +res.slice(4); return 'Contraseña incorrecta. Te ' + (n === 1 ? 'queda 1 intento.' : 'quedan ' + n + ' intentos.'); }
 
@@ -1495,7 +1573,7 @@ function vAjustes() {
     if (a !== b) { toast('No coinciden'); return; }
     SBC.rpc('mt_diario_pin_poner', { p_nuevo: a, p_actual: $('aPin0') ? $('aPin0').value : null }).then(function (r) {
       if (!pinHecho(r)) return;
-      D.config.pin = { hash: 'supabase' }; toast('🔒 Contraseña puesta'); ir('ajustes', true);
+      D.config.pin = { hash: 'supabase', tipo: /^\d+$/.test(a) ? '1' : 'a' }; apuntaPin(); toast('🔒 Contraseña puesta'); ir('ajustes', true);
     });
   };
   function pinHecho(r) {
@@ -1505,7 +1583,7 @@ function vAjustes() {
     else toast('⚠️ ' + (r.error ? r.error.message : $('aPin0') && !$('aPin0').value ? 'Escribe también la contraseña actual' : pinMal(res)), 4000);
     return false;
   }
-  if ($('aPinQ')) $('aPinQ').onclick = function () { if (confirm('¿Quitar la contraseña?')) SBC.rpc('mt_diario_pin_quitar', { p_actual: $('aPin0').value }).then(function (r) { if (!pinHecho(r)) return; delete D.config.pin; toast('🔓 Sin contraseña'); ir('ajustes', true); }); };
+  if ($('aPinQ')) $('aPinQ').onclick = function () { if (confirm('¿Quitar la contraseña?')) SBC.rpc('mt_diario_pin_quitar', { p_actual: $('aPin0').value }).then(function (r) { if (!pinHecho(r)) return; delete D.config.pin; apuntaPin(); toast('🔓 Sin contraseña'); ir('ajustes', true); }); };
   $('aMin').onchange = function () { ponConfig('bloqueo_min', Math.max(0, +this.value || 0)); toast('✅ Guardado'); };
   // plantillas
   function pintaPl() {
@@ -1541,17 +1619,18 @@ function vAjustes() {
     }).join('');
     $('aPap').querySelectorAll('[data-id]').forEach(function (f) {
       var id = f.dataset.id;
-      f.querySelector('.pR').onclick = function () { SBC.from('diario_entradas').update({ borrada: null }).eq('id', id).then(function (r) { if (r.error) return toast('⚠️ ' + r.error.message); var e = D.porId[id]; e.borrada = null; D.entradas.push(e); toast('✅ Recuperada'); ir('ajustes', true); }); };
+      f.querySelector('.pR').onclick = function () { cambia(id, { borrada: null }).then(function () { toast('✅ Recuperada'); ir('ajustes', true); }, noGuarda); };
       f.querySelector('.pD').onclick = function () {
         if (!confirm('¿Borrar del todo esta entrada y sus fotos? No se puede deshacer.')) return;
-        var fs = D.fotos[id] || [];
-        SBC.from('diario_entradas').delete().eq('id', id).then(function (r) {
-          if (r.error) return toast('⚠️ ' + r.error.message);
+        var bt = this, e = D.porId[id], fs = (D.fotos[id] || []).concat(D.audios[id] || []); bt.disabled = true;   // también las notas de voz
+        (e.compartida ? quitaCompartida(e.compartida) : Promise.resolve()).then(function () { return llama(SBC.from('diario_entradas').delete().eq('id', id)); }).then(function () {
           var rutas = fs.map(function (x) { return x.mini; }).filter(Boolean); if (rutas.length) SBC.storage.from(BUCKET).remove(rutas);
           var ds = fs.filter(function (x) { return x.drive_id; }).map(function (x) { return { accion: 'papelera', file_id: x.drive_id }; }); if (ds.length) ayudante(ds).catch(function () {});
-          delete D.fotos[id]; delete D.porId[id]; D.todas = D.todas.filter(function (x) { return x.id !== id; });
+          fs.forEach(function (x) { pendientes('delete', x.id); });
+          delete COLA[id]; alm('delete', 'cola', id).catch(function () {});
+          delete D.fotos[id]; delete D.audios[id]; delete D.porId[id]; rehaz(); guardaCopia();
           toast('Borrada'); ir('ajustes', true);
-        });
+        }).catch(function (er) { bt.disabled = false; toast('⚠️ No se ha borrado: ' + (er.message || er), 5000); });
       };
     });
   }
@@ -1559,11 +1638,17 @@ function vAjustes() {
   panelRepetidas();
   panelesExtra();
   $('aExp').onclick = function () {
-    var datos = { exportado: new Date().toISOString(), diarios: D.diarios, entradas: D.entradas.map(function (e) { var c = Object.assign({}, e); delete c._plano; delete c._planoDe; c.fotos = (D.fotos[e.id] || []).map(function (f) { return { drive_id: f.drive_id, nombre: f.nombre }; }); return c; }) };
+    var datos = { exportado: new Date().toISOString(), diarios: D.diarios, entradas: D.entradas.map(function (e) { var c = Object.assign({}, e); delete c.rev; c.fotos = (D.fotos[e.id] || []).map(function (f) { return { drive_id: f.drive_id, nombre: f.nombre }; }); return c; }) };
     var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(datos, null, 1)], { type: 'application/json' }));
     a.download = 'mi-diario-' + claveDia(new Date()) + '.json'; a.click();
   };
-  $('aSalir').onclick = function () { SBC.auth.signOut(); };
+  $('aSalir').onclick = function () {
+    contarPendientes().then(function (n) {
+      n += Object.keys(COLA).length;
+      if (n && !confirm('Hay ' + n + (n === 1 ? ' cosa' : ' cosas') + ' sin enviar. Se quedan en este aparato y se enviarán cuando vuelvas a entrar. ¿Cerrar sesión?')) return;
+      return olvidaAparato().then(function () { return SBC.auth.signOut(); }).then(function () { location.reload(); });
+    });
+  };
 }
 function htmlATexto(h) { var d = document.createElement('div'); d.innerHTML = String(h || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p|li|h\d)>/gi, '\n'); return (d.textContent || '').replace(/\n+$/, ''); }
 function textoAHtml(t) { return String(t || '').split('\n').map(function (l) { return '<div>' + (esc(l) || '<br>') + '</div>'; }).join(''); }

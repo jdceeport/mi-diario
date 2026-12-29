@@ -1,7 +1,22 @@
 /* 📲 Mi Diario guardada en el dispositivo: la página se abre al momento desde la copia y, a la vez,
    se pide la versión nueva a GitHub Pages. Los datos (Supabase) y las fotos nunca pasan por aquí. */
-var CACHE = 'diario-app-v5';
-self.addEventListener('install', function () { self.skipWaiting(); });
+var CACHE = 'diario-app-v6';
+/* Guarda la página y todos los archivos que usa (se leen de ella misma). La página, lo último: así nunca queda una página nueva sin sus archivos */
+function guardaPagina(c, base, r, todo) {
+  return r.clone().text().then(function (h) {
+    var us = [], re = /(?:src|href)="([^":#]+)"/g, m; while ((m = re.exec(h))) us.push(new URL(m[1], base).href);
+    return Promise.all(us.map(function (u) {
+      return (todo ? Promise.resolve() : c.match(u)).then(function (ya) { return ya || fetch(u, { cache: 'no-cache' }).then(function (x) { if (!x.ok) throw new Error(u); return c.put(u, x); }); });
+    }));
+  }).then(function () { return c.put(base, r); });
+}
+self.addEventListener('install', function (e) {   // la app entera, ya desde la primera visita. Si algo no llega, se queda la versión anterior
+  self.skipWaiting();
+  var base = self.registration.scope;
+  e.waitUntil(caches.open(CACHE).then(function (c) {
+    return fetch(base, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('sin página'); return guardaPagina(c, base, r, true); });
+  }));
+});
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (ks) {
     return Promise.all(ks.filter(function (k) { return k.indexOf('diario-app-') === 0 && k !== CACHE; }).map(function (k) { return caches.delete(k); }));
@@ -34,7 +49,7 @@ self.addEventListener('fetch', function (e) {
   if (url.pathname.slice(-6) === '/sw.js' || url.searchParams.has('code')) return;
   var clave = req.mode === 'navigate' ? url.origin + url.pathname : req.url;
   e.respondWith(caches.open(CACHE).then(function (c) {
-    var red = fetch(req, { cache: 'no-cache' }).then(function (n) { if (n && n.ok && n.type === 'basic') c.put(clave, n.clone()); return n; });
+    var red = fetch(req, { cache: 'no-cache' }).then(function (n) { if (n && n.ok && n.type === 'basic') { var k = n.clone(); e.waitUntil((clave === base.href ? guardaPagina(c, base.href, k) : c.put(clave, k)).catch(function () {})); } return n; });
     return c.match(clave).then(function (g) { if (g) { e.waitUntil(red.catch(function () {})); return g; } return red; });
   }));
 });

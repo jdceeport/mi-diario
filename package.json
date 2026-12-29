@@ -1,0 +1,7 @@
+{
+  "name": "mi-diario",
+  "private": true,
+  "description": "Solo para las pruebas: la web no necesita instalar nada",
+  "scripts": { "ver": "node pruebas/servidor-local.js", "test": "node pruebas/probar.js" },
+  "devDependencies": { "@electric-sql/pglite": "^0.6.4" }
+}

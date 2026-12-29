@@ -13,12 +13,9 @@ function hoyClave() { return claveDia(new Date()); }
 function hayEntradaHoy() { var k = hoyClave(); return D.entradas.some(function (e) { return claveDia(e.fecha) === k; }); }
 function fechaCorta(d) { d = new Date(d); return d.getDate() + ' ' + MESES[d.getMonth()].slice(0, 3) + ' ' + d.getFullYear(); }
 function insertaEntrada(fila) {
-  var e = Object.assign({ id: uuid(), diario_id: D.diario || (D.diarios[0] && D.diarios[0].id) || null, fecha: new Date().toISOString(), titulo: '', texto: '', etiquetas: [], personas: [], lugar: '', lat: null, lng: null, animo: null, favorita: false, editada: new Date().toISOString() }, fila);
-  return SBC.from('diario_entradas').insert(e).select().then(function (r) {
-    if (r.error) throw new Error(r.error.message);
-    var g = r.data[0]; D.porId[g.id] = g; D.entradas.push(g); D.todas.push(g);
-    return g;
-  });
+  var e = Object.assign({ id: uuid(), diario_id: D.diario || (D.diarios[0] && D.diarios[0].id) || null, fecha: new Date().toISOString(), titulo: '', texto: '', etiquetas: [], personas: [], lugar: '', lat: null, lng: null, animo: null, favorita: false }, fila);
+  var id = e.id, v = {}; COLS.forEach(function (k) { if (e[k] !== undefined) v[k] = e[k]; });
+  return cambia(id, v, { nueva: true });
 }
 function nombreSitio(lat, lng) {
   return fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=14&accept-language=es&lat=' + lat + '&lon=' + lng).then(function (r) { return r.json(); }).then(function (j) {
@@ -41,32 +38,53 @@ function dictar(b) {
   x.focus();
   var sel = window.getSelection();
   if (!sel.rangeCount || !x.contains(sel.anchorNode)) { var r = document.createRange(); r.selectNodeContents(x); r.collapse(false); sel.removeAllRanges(); sel.addRange(r); }
-  REC = new SR(); REC.lang = 'es-ES'; REC.continuous = true; REC.interimResults = true; REC._seguir = true;
+  // En Android el reconocedor no sabe ir seguido (repite lo ya dicho en cada trozo): ahí va frase a frase y se vuelve a poner en marcha solo
+  var android = /Android/i.test(navigator.userAgent), dicho = '', rango = null;
+  var R = REC = new SR(); R.lang = 'es-ES'; R.continuous = !android; R.interimResults = true; R._seguir = true; R._prov = '';
   var est = $('eEst'), antes = est ? est.textContent : '';
-  REC.onresult = function (ev) {
+  function soloNuevo(t) {
+    if (!android) return t;
+    var a = norm(dicho).trim(), b = norm(t).trim(), todo = t.trim();
+    if (a && b.indexOf(a) === 0) { t = todo.slice(a.length); dicho = todo; return t; }
+    if (a && b && a.slice(-b.length) === b) return '';
+    dicho = todo; return t;
+  }
+  R._mete = function (t) {
+    t = t.trim(); if (!t || !x.isConnected) return;
+    var s = window.getSelection();   // si se ha tocado otra cosa mientras tanto, se sigue escribiendo donde iba
+    if (!s.rangeCount || !x.contains(s.anchorNode)) { x.focus(); if (!rango) { rango = document.createRange(); rango.selectNodeContents(x); rango.collapse(false); } s.removeAllRanges(); s.addRange(rango); }
+    t = t.replace(/\s*(?:\bpunto\s+)?\b(punto y aparte|nuevo párrafo|punto y a parte)\b\s*/gi, '.\n')
+      .replace(/\s*\bpunto\b\s*/gi, '. ').replace(/\s*\bcoma\b\s*/gi, ', ')
+      .replace(/\s*\b(dos puntos)\b\s*/gi, ': ').replace(/\s*\binterrogación\b\s*/gi, '? ');
+    t = t.replace(/([.?!]\s+|\n)([a-záéíóúüñ])/g, function (m, a, b) { return a + b.toUpperCase(); });   // tras un punto, mayúscula
+    var prev = textoAntesDelCursor();
+    if (!prev || /[.!?]\s*$|\n\s*$/.test(prev)) t = t.charAt(0).toUpperCase() + t.slice(1);
+    if (prev && !/\s$/.test(prev) && !/^[.,:?]/.test(t)) t = ' ' + t;
+    t.split('\n').forEach(function (trozo, k) { if (k) document.execCommand('insertParagraph'); if (trozo) document.execCommand('insertText', false, trozo); });
+    if (s.rangeCount) rango = s.getRangeAt(0).cloneRange();
+    cambiado();
+  };
+  R.onresult = function (ev) {
+    if (R._mudo) return;
     var prov = '';
     for (var i = ev.resultIndex; i < ev.results.length; i++) {
       var t = ev.results[i][0].transcript;
-      if (ev.results[i].isFinal) {
-        t = t.trim()
-          .replace(/\s*\b(punto y aparte|nuevo párrafo|punto y a parte)\b\s*/gi, '.\n')
-          .replace(/\s*\bpunto\b\s*/gi, '. ').replace(/\s*\bcoma\b\s*/gi, ', ')
-          .replace(/\s*\b(dos puntos)\b\s*/gi, ': ').replace(/\s*\binterrogación\b\s*/gi, '? ');
-        var prev = textoAntesDelCursor();
-        if (!prev || /[.!?]\s*$|\n\s*$/.test(prev)) t = t.charAt(0).toUpperCase() + t.slice(1);
-        if (prev && !/\s$/.test(prev)) t = ' ' + t;
-        t.split('\n').forEach(function (trozo, k) { if (k) document.execCommand('insertParagraph'); if (trozo) document.execCommand('insertText', false, trozo); });
-        if (E) { E.cambio = true; guardaBorrador(); }
-      } else prov += t;
+      if (ev.results[i].isFinal) R._mete(soloNuevo(t)); else prov += t;
     }
-    if (est) est.textContent = prov ? '🎤 ' + prov : '🎤 Escuchando…';
+    R._prov = prov;
+    if (est && REC === R) est.textContent = prov ? '🎤 ' + prov : '🎤 Escuchando…';
   };
-  REC.onerror = function (ev) { if (ev.error === 'not-allowed') { toast('Permite el micrófono para dictar'); REC._seguir = false; } };
-  REC.onend = function () { if (REC && REC._seguir) { try { REC.start(); } catch (er) { pararVoz(); } } };
-  try { REC.start(); } catch (er) { REC = null; toast('No he podido usar el micrófono'); return; }
+  R.onerror = function (ev) {
+    var m = { 'not-allowed': 'Permite el micrófono para dictar', 'service-not-allowed': 'Este navegador no deja dictar', 'audio-capture': 'No encuentro el micrófono', network: 'El dictado necesita conexión' }[ev.error];
+    if (m && REC === R) { toast(m, 4000); pararVoz(); }   // sin esto se quedaba intentándolo sin parar
+  };
+  R.onend = function () { dicho = ''; if (REC === R && R._seguir) { try { R.start(); } catch (er) { pararVoz(); } } };
+  try { R.start(); } catch (er) { REC = null; toast('No he podido usar el micrófono'); return; }
   b.classList.add('grabando'); b.textContent = '⏹'; b.title = 'Parar de dictar';
   if (est) { est.dataset.antes = antes; est.textContent = '🎤 Escuchando… habla y se escribe (di «punto», «coma» o «nuevo párrafo»)'; }
 }
+/* Al guardar mientras se dicta: lo último que se ha oído también cuenta */
+function acabaDictado() { if (!REC) return; var R = REC, p = R._prov; R._mudo = true; if (p) R._mete(p); pararVoz(); }
 function textoAntesDelCursor() {
   var s = window.getSelection(); if (!s.rangeCount) return '';
   var r = s.getRangeAt(0).cloneRange(), x = $('eX'); if (!x) return '';
@@ -111,7 +129,7 @@ function tarjetasDelDia(v) {
   if ($('tdHace')) $('tdHace').onclick = function () { D.estedia = ''; ir('estedia'); };
   if ($('tdBorr')) $('tdBorr').onclick = function () { borradorDia(hoyClave()); };
   if ($('tdPreg')) {
-    $('tdPreg').onclick = function (ev) { if (ev.target.closest('button')) return; nueva({ titulo: $('tdPregT').textContent }); };
+    $('tdPreg').onclick = function (ev) { if (ev.target.closest('button')) return; var p = $('tdPregT').textContent; nueva({ titulo: p }); E.tituloPuesto = p; };   // si no se contesta, no se guarda
     $('tdOtra').onclick = function () { var n = +(localStorage.getItem('diario-preg-n') || 0) + 1; localStorage.setItem('diario-preg-n', n); $('tdPregT').textContent = preguntaDelDia(n); };
     $('tdNo').onclick = function () { localStorage.setItem('diario-preg-no', k); $('tdPreg').remove(); };
   }
@@ -174,7 +192,7 @@ function borradorDia(dia) {
     cerrarCapa();
     var lugar = (x.agenda.filter(function (a) { return a.lugar; })[0] || {}).lugar || '';
     nueva({ fecha: base.toISOString(), texto: h + notas, lugar: lugar });
-    if (E) { E.cambio = true; setTimeout(function () { var t = $('eX'); if (!t) return; var ult = t.lastElementChild; if (!ult || /^H\d$/.test(ult.tagName) || ult.textContent.trim()) { ult = document.createElement('div'); ult.innerHTML = '<br>'; t.appendChild(ult); } { var r = document.createRange(); r.selectNodeContents(ult); r.collapse(true); var s = getSelection(); s.removeAllRanges(); s.addRange(r); t.focus(); } }, 120); }
+    if (E) { cambiado(); setTimeout(function () { var t = $('eX'); if (!t) return; var ult = t.lastElementChild; if (!ult || /^H\d$/.test(ult.tagName) || ult.textContent.trim()) { ult = document.createElement('div'); ult.innerHTML = '<br>'; t.appendChild(ult); } { var r = document.createRange(); r.selectNodeContents(ult); r.collapse(true); var s = getSelection(); s.removeAllRanges(); s.addRange(r); t.focus(); } }, 120); }
   }).catch(function (e) { cerrarCapa(); toast('⚠️ No he podido preparar el borrador: ' + (e.message || e), 5000); });
 }
 function datosDelDia(dia) {
@@ -255,12 +273,12 @@ function pintaLote(grupos) {
   $('loG').onclick = function () {
     this.disabled = true;
     grupos.forEach(function (g, i) { g.crear = document.querySelector('[data-gc="' + i + '"]').checked; g.titulo = document.querySelector('[data-gt="' + i + '"]').value.trim(); var s = document.querySelector('[data-gd="' + i + '"]'); g.destino = s ? s.value : ''; });
-    var hechos = 0, sel = grupos.filter(function (g) { return g.crear; });
+    var hechos = 0, sel = grupos.filter(function (g) { return g.crear && !g.hecho; });
     sel.reduce(function (p, g) {
       return p.then(function () {
         $('loEst').textContent = '💾 Guardando ' + (hechos + 1) + ' de ' + sel.length + '…';
         var pE = g.destino ? Promise.resolve(D.porId[g.destino]) : insertaEntrada({ fecha: g.fotos[0].fecha.toISOString(), titulo: g.titulo, lugar: g.sitio || '', lat: g.gps ? g.gps.lat : null, lng: g.gps ? g.gps.lng : null });
-        return pE.then(function (e) { return guardaFotosDe(e, g.fotos); }).then(function () { hechos++; });
+        return pE.then(function (e) { return guardaFotosDe(e, g.fotos); }).then(function () { g.hecho = true; hechos++; });
       });
     }, Promise.resolve()).then(function () {
       cerrarCapa(); toast('✅ ' + hechos + (hechos === 1 ? ' entrada lista' : ' entradas listas') + '; las fotos suben a tu Drive', 4000);
@@ -270,18 +288,11 @@ function pintaLote(grupos) {
 }
 function guardaFotosDe(e, fotos) {
   var anio = new Date(e.fecha).getFullYear(), ya = (D.fotos[e.id] || []).length;
-  return fotos.reduce(function (p, f, i) {
-    return p.then(function () {
-      var ruta = anio + '/' + e.id + '/' + f.id + '.jpg';
-      return SBC.storage.from(BUCKET).upload(ruta, f._mini, { contentType: 'image/jpeg', upsert: true }).then(function (u) {
-        if (u.error) throw new Error('Miniatura: ' + u.error.message);
-        return pendientes('put', { foto_id: f.id, anio: anio, nombre: f.nombre, mime: f.mime, blob: f._grande });
-      }).then(function () {
-        var fila = { id: f.id, entrada_id: e.id, mini: ruta, nombre: f.nombre, mime: f.mime, ancho: f.ancho, alto: f.alto, tam: f.tam, orden: ya + i };
-        return SBC.from('diario_fotos').insert(fila).then(function (x) { if (x.error) throw new Error(x.error.message); (D.fotos[e.id] = D.fotos[e.id] || []).push(fila); });
-      });
-    });
-  }, Promise.resolve());
+  return fotos.reduce(function (p, f) {
+    return p.then(function () { return pendientes('put', { foto_id: f.id, anio: anio, nombre: f.nombre, mime: f.mime, blob: f._grande, cuando: Date.now() }); });
+  }, Promise.resolve()).then(function () {
+    return cambia(e.id, {}, { fotos: fotos.map(function (f, i) { return { mini: f._mini, fila: { id: f.id, entrada_id: e.id, mini: anio + '/' + e.id + '/' + f.id + '.jpg', nombre: f.nombre, mime: f.mime, ancho: f.ancho || null, alto: f.alto || null, tam: f.tam || null, orden: ya + i } }; }) });
+  });
 }
 
 /* ===================== 👥 Personas ===================== */
@@ -485,7 +496,7 @@ function libro(o) {
   });
   L2.innerHTML = html; L2.style.display = ''; document.body.classList.add('conLibro'); window.scrollTo(0, 0);
   var todas = []; es.forEach(function (e) { (D.fotos[e.id] || []).forEach(function (f) { todas.push(f); }); });
-  pideUrls(todas.map(function (f) { return f.mini; })).then(function () {
+  traeMinis(todas.map(function (f) { return f.mini; })).then(function () {
     L2.querySelectorAll('img[data-f]').forEach(function (im) { var f = (D.fotos[im.dataset.e] || []).filter(function (x) { return x.id === im.dataset.f; })[0]; if (f) im.src = MINI_LOCAL[f.id] || URLS[f.mini] || ''; });
   });
   $('lbC').onclick = function () { L2.style.display = 'none'; L2.innerHTML = ''; document.body.classList.remove('conLibro'); };
@@ -516,7 +527,9 @@ function compartir(e) {
   if ($('coCp')) $('coCp').onclick = function () { copiaTexto($('coU').value); };
   if ($('coQ')) $('coQ').onclick = function () {
     this.disabled = true;
-    quitaCompartida(ya).then(function () { return SBC.from('diario_entradas').update({ compartida: null }).eq('id', e.id); }).then(function () { e.compartida = null; toast('🔒 Ya no se puede ver con el enlace'); cerrarCapa(); leer(e.id); });
+    var bt = this;
+    quitaCompartida(ya).then(function () { return cambia(e.id, { compartida: null }); }).then(function () { toast('🔒 Ya no se puede ver con el enlace'); cerrarCapa(); leer(e.id); })
+      .catch(function (er) { bt.disabled = false; $('coEst').textContent = '⚠️ No se ha podido quitar: el enlace SIGUE funcionando. Prueba otra vez. (' + (er.message || er) + ')'; });
   };
   $('coG').onclick = function () {
     this.disabled = true;
@@ -527,7 +540,7 @@ function compartir(e) {
       return fs.reduce(function (p, f, i) {
         return p.then(function () {
           est.textContent = '⏳ Preparando foto ' + (i + 1) + ' de ' + fs.length + '…';
-          return cargaGrande(f).then(function (u) { return u || URLS[f.mini] || MINI_LOCAL[f.id]; }).then(function (u) { return fetch(u).then(function (r) { return r.blob(); }); })
+          return cargaGrande(f).then(function (u) { return u || MINI_LOCAL[f.id] || traeMinis([f.mini]).then(function () { return URLS[f.mini]; }); }).then(function (u) { return fetch(u).then(function (r) { return r.blob(); }); })
             .then(function (b) { return cargaImagen(b); }).then(function (img) { return aJpeg(img, 1600, 0.82); })
             .then(function (j) { var n = (i + 1) + '.jpg'; nombres.push(n); return SBC.storage.from(COMP).upload(tok + '/' + n, j.blob, { contentType: 'image/jpeg', upsert: true }); })
             .then(function (r) { if (r.error) throw new Error(r.error.message); });
@@ -538,15 +551,15 @@ function compartir(e) {
       return SBC.storage.from(COMP).upload(tok + '/entrada.json', new Blob([JSON.stringify(datos)], { type: 'application/json' }), { contentType: 'application/json', upsert: true, cacheControl: '60' });
     }).then(function (r) {
       if (r.error) throw new Error(r.error.message);
-      return SBC.from('diario_entradas').update({ compartida: tok }).eq('id', e.id);
-    }).then(function () { e.compartida = tok; copiaTexto(urlCompartida(tok)); compartir(e); toast('📤 Enlace creado y copiado'); })
+      return cambia(e.id, { compartida: tok });
+    }).then(function () { copiaTexto(urlCompartida(tok)); compartir(e); toast('📤 Enlace creado y copiado'); })
       .catch(function (er) { est.textContent = '⚠️ ' + (er.message || er); $('coG').disabled = false; });
   };
 }
-function quitaCompartida(tok) {
-  return SBC.storage.from(COMP).list(tok, { limit: 200 }).then(function (r) {
-    var ls = (r.data || []).map(function (x) { return tok + '/' + x.name; });
-    return ls.length ? SBC.storage.from(COMP).remove(ls) : null;
+function quitaCompartida(tok) {   // si algo falla, avisa: no vale decir que ya no se ve si se sigue viendo
+  function ok(r) { if (r.error) throw new Error(r.error.message); return r.data || []; }
+  return SBC.storage.from(COMP).list(tok, { limit: 200 }).then(ok).then(function (L) {
+    return L.length ? SBC.storage.from(COMP).remove(L.map(function (x) { return tok + '/' + x.name; })).then(ok) : null;
   });
 }
 function aleatorio() { var a = new Uint8Array(18); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }
@@ -591,7 +604,7 @@ function desdeMisTareas() {
   nueva({ fecha: f.toISOString(), titulo: q.titulo || '', texto: html, lugar: q.lugar || '', etiquetas: q.etiqueta ? [q.etiqueta] : [],
     lat: isFinite(lat) ? lat : null, lng: isFinite(lng) ? lng : null,
     enlace: q.tarea ? { app: 'mis-tareas', tarea: q.tarea, num: q.num || '', titulo: q.titulo || '' } : null });
-  if (E) E.cambio = true;
+  if (E) cambiado();
   toast('📔 Desde Mis Tareas: retoca, añade fotos y guarda');
 }
 
@@ -625,8 +638,8 @@ function apuntaTiempo(e, repinta) {
   if (e.tiempo && (e.tiempo.fuente === 'diarium' || e.tiempo.dia === dia)) return Promise.resolve();
   return pideTiempo(e.lat, e.lng, dia).then(function (t) {
     if (!t) return;
-    return SBC.from('diario_entradas').update({ tiempo: t }).eq('id', e.id).then(function (r) { if (!r.error) { e.tiempo = t; if (D.porId[e.id]) D.porId[e.id].tiempo = t;
-      if (repinta && !E) { var c = $('capa'); if (c && c.style.display === 'none') { if (D.vista === 'linea') ir('linea', true); } else if (window.LEYENDO === e.id && $('lCerrar')) leer(e.id); } } });
+    return cambia(e.id, { tiempo: t }).then(function () {
+      if (repinta && !E) { var c = $('capa'); if (c && c.style.display === 'none') { if (D.vista === 'linea') ir('linea', true); } else if (window.LEYENDO === e.id && $('lCerrar')) leer(e.id); } });
   }).catch(function (er) { console.warn('Tiempo:', er.message || er); });
 }
 /* Ajustes: rellenar el tiempo de las entradas antiguas que tienen sitio */
@@ -666,7 +679,7 @@ function pintaAudiosEditor() {
   $('eGrab').onclick = function () { if (VOZ && VOZ.rec) pararGrabacion(); else empiezaGrabacion(); };
   a.onclick = function (ev) {
     var q = ev.target.closest('[data-aq]');
-    if (q) { var f = E.audios.splice(+q.dataset.aq, 1)[0]; if (!f._nueva) (E.audQuit = E.audQuit || []).push(f); E.cambio = true; pintaAudiosEditor(); return; }
+    if (q) { var f = E.audios.splice(+q.dataset.aq, 1)[0]; if (!f._nueva) (E.audQuit = E.audQuit || []).push(f); cambiado(); pintaAudiosEditor(); return; }
     var pl = ev.target.closest('[data-ai]'); if (pl) suenaAudio(E.audios[+pl.dataset.ai], pl);
   };
 }
@@ -681,14 +694,16 @@ function empiezaGrabacion() {
     rec.onstop = function () {
       st.getTracks().forEach(function (t) { t.stop(); });
       var v = VOZ; VOZ = null; clearInterval(v.reloj);
-      if (v.tirar || !trozos.length) { if (E === v.ed) pintaAudiosEditor(); return; }
+      if (v.tirar || !trozos.length) { if (E === v.ed) pintaAudiosEditor(); if (v.alParar) v.alParar(); return; }
       var mime = (rec.mimeType || tipo || 'audio/webm').split(';')[0], ext = /mp4/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : 'webm';
       var blob = new Blob(trozos, { type: mime }), d = new Date(), seg = Math.max(1, Math.round((Date.now() - v.ini) / 1000));
       var nom = 'nota-' + d.getFullYear() + ('0' + (d.getMonth() + 1)).slice(-2) + ('0' + d.getDate()).slice(-2) + '-' + ('0' + d.getHours()).slice(-2) + ('0' + d.getMinutes()).slice(-2) + '.' + ext;
       var ed = v.ed; if (!ed || E !== ed) return;
       ed.audios.push({ id: uuid(), _nueva: true, _blob: blob, nombre: nom, mime: mime, ancho: seg, tam: blob.size });
-      ed.cambio = true; pintaAudiosEditor(); toast('🎙 Nota de voz de ' + durTxt(seg) + ' añadida');
+      cambiado(); pintaAudiosEditor(); toast('🎙 Nota de voz de ' + durTxt(seg) + ' añadida');
+      if (v.alParar) v.alParar();
     };
+    if (!E) { st.getTracks().forEach(function (t) { t.stop(); }); VOZ = null; return; }   // se cerró mientras se pedía permiso
     rec.start(1000);
     VOZ.reloj = setInterval(function () { var t = $('eGrabT'); if (t && VOZ) t.textContent = durTxt((Date.now() - VOZ.ini) / 1000); }, 500);
     pintaAudiosEditor();
@@ -714,27 +729,6 @@ function enlazaAudios(c, id) {
   var l = c.querySelector('.audiosL'); if (!l) return;
   l.onclick = function (ev) { var b = ev.target.closest('[data-la]'); if (b) suenaAudio(D.audios[id][+b.dataset.la], b); };
 }
-/* al guardar: quitar las borradas y meter las nuevas en la cola de Drive */
-function guardaAudios(ed, e, anio) {
-  var quit = ed.audQuit || [], pQ = Promise.resolve();
-  if (quit.length) pQ = SBC.from('diario_fotos').delete().in('id', quit.map(function (f) { return f.id; })).then(function () {
-    var ds = quit.filter(function (f) { return f.drive_id; }).map(function (f) { return { accion: 'papelera', file_id: f.drive_id }; });
-    if (ds.length) ayudante(ds).catch(function () {});
-    quit.forEach(function (f) { pendientes('delete', f.id); });
-    ed.audQuit = [];
-  });
-  return pQ.then(function () {
-    return (ed.audios || []).reduce(function (p, f, i) {
-      return p.then(function () {
-        if (!f._nueva) return f.orden !== 1000 + i ? SBC.from('diario_fotos').update({ orden: 1000 + i }).eq('id', f.id).then(function () { f.orden = 1000 + i; }) : null;
-        return pendientes('put', { foto_id: f.id, anio: anio, nombre: f.nombre, mime: f.mime, blob: f._blob }).then(function () {
-          return SBC.from('diario_fotos').insert({ id: f.id, entrada_id: e.id, mini: null, nombre: f.nombre, mime: f.mime, ancho: f.ancho, tam: f.tam, orden: 1000 + i });
-        }).then(function (x) { if (x.error) throw new Error('Nota de voz: ' + x.error.message); delete f._nueva; f.orden = 1000 + i; });
-      });
-    }, Promise.resolve());
-  });
-}
-
 /* ===================== 📲 Compartir › Mi Diario (desde la galería u otra app del móvil) =====================
    El service worker (sw.js) deja los archivos en la caché 'diario-compartido'; aquí se abre una entrada nueva con ellos.
    Se mira en cada arranque (no solo con ?compartido) por si antes hubo que entrar con Google. */
@@ -754,7 +748,7 @@ function desdeCompartir() {
           var txt = String(info.texto || '').trim();
           nueva({ titulo: info.titulo || '', texto: txt ? txt.split(/\n/).map(function (l) { return '<div>' + (esc(l) || '<br>') + '</div>'; }).join('') : '' });
           if (files.length) anadeFotos(files, true);
-          if (E) E.cambio = true;
+          if (E) cambiado();
           toast('📲 ' + (files.length ? files.length + (files.length === 1 ? ' archivo recibido' : ' archivos recibidos') : 'Recibido') + ': escribe lo que quieras y guarda');
         });
       });
@@ -824,12 +818,12 @@ function usaMejora(nuevo, html, rango) {
     x.focus(); var s = window.getSelection(); s.removeAllRanges(); s.addRange(rango);
     document.execCommand('insertHTML', false, nuevo);
   } else x.innerHTML = nuevo;
-  E.cambio = true; guardaBorrador();
+  cambiado();
   var puesto = x.innerHTML, av = $('eMejD'); if (av) av.remove();
   x.insertAdjacentHTML('afterend', '<div class="pend" id="eMejD">✨ Texto cambiado.<button class="btn sec" id="mjD">↩️ Volver al mío</button></div>');
   $('mjD').onclick = function () {
     if (x.innerHTML !== puesto && !confirm('Has escrito algo después. ¿Volver a tu texto de antes y perder eso?')) return;
-    x.innerHTML = antes; $('eMejD').remove(); E.cambio = true; guardaBorrador(); toast('↩️ Tu texto, como estaba');
+    x.innerHTML = antes; $('eMejD').remove(); cambiado(); toast('↩️ Tu texto, como estaba');
   };
 }
 // con la propuesta abierta, Esc la cierra (sin guardar ni cerrar la entrada) y Ctrl+Enter no guarda a medias
