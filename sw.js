@@ -1,6 +1,6 @@
 /* 📲 Mi Diario guardada en el dispositivo: la página se abre al momento desde la copia y, a la vez,
    se pide la versión nueva a GitHub Pages. Los datos (Supabase) y las fotos nunca pasan por aquí. */
-var CACHE = 'diario-app-v6';
+var CACHE = 'diario-app-v7';
 /* Guarda la página y todos los archivos que usa (se leen de ella misma). La página, lo último: así nunca queda una página nueva sin sus archivos */
 function guardaPagina(c, base, r, todo) {
   return r.clone().text().then(function (h) {

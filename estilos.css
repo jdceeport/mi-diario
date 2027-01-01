@@ -358,6 +358,9 @@ mark { background: #ffe58a; color: inherit; border-radius: 2px; padding: 0 1px; 
 .aud audio { height: 36px; max-width: 70vw; }
 .aud .audPlay { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--pri); color: #fff; font-size: 14px; cursor: pointer; flex: none; }
 .aud .x { border: 0; background: none; color: #999; font-size: 15px; cursor: pointer; }
+.audE .aud { flex-wrap: wrap; }
+.aud .audB { border: 1px solid var(--borde); background: var(--tarj); color: inherit; border-radius: 16px; padding: 6px 12px; font-size: 13.5px; cursor: pointer; }
+.aud .audT { color: var(--suave); }
 #eGrab.grabando { background: #c62828; color: #fff; border-color: #c62828; animation: latido 1.2s infinite; }
 @keyframes latido { 50% { opacity: .75; } }
 

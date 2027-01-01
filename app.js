@@ -693,7 +693,7 @@ function editar(id, nuevaE, borr) {
     '<button data-c="strikeThrough" title="Tachado"><s>T</s></button><button data-b="H2" title="Título">H</button><button data-b="H3" title="Subtítulo" style="font-size:12px">H</button>' +
     '<button data-c="insertUnorderedList" title="Lista">•</button><button data-c="insertOrderedList" title="Lista numerada">1.</button><button data-b="BLOCKQUOTE" title="Cita">❝</button>' +
     '<button data-c="removeFormat" title="Quitar formato">⌫</button><button data-x="hora" title="Poner la hora">🕐</button>' +
-    (plantillas.length ? '<button data-x="plant" title="Usar una plantilla">📋</button>' : '') + '<button data-x="fotos" title="Añadir fotos">🖼️</button><button data-x="voz" id="bVoz" title="Dictar por voz">🎤</button><button data-x="mejora" title="Mejorar el texto con IA (todo, o solo lo que tengas seleccionado)">✨</button></div>' +
+    (plantillas.length ? '<button data-x="plant" title="Usar una plantilla">📋</button>' : '') + '<button data-x="fotos" title="Añadir fotos">🖼️</button><button data-x="voz" id="bVoz" title="Hablar en vez de escribir">🎤</button><button data-x="mejora" title="Mejorar el texto con IA (todo, o solo lo que tengas seleccionado)">✨</button></div>' +
     '<div class="texto" id="eX" contenteditable="true" data-ph="Escribe aquí… (puedes pegar o arrastrar fotos)">' + limpiaHtml(e.texto) + '</div>' +
     '<div class="fotosE" id="eFotos"></div><div id="eSug"></div>' +
     '<div class="datosE"><label>Con quién</label><div class="etqs" id="ePer"></div><label>Etiquetas</label><div class="etqs" id="eEtq"></div>' +
@@ -717,7 +717,7 @@ function editar(id, nuevaE, borr) {
     else if (b.dataset.x === 'hora') { x.focus(); document.execCommand('insertHTML', false, '<b>' + horaDe(new Date()) + '</b>&nbsp;'); }
     else if (b.dataset.x === 'fotos') $('fGal').click();
     else if (b.dataset.x === 'plant') menuPlantillas(b);
-    else if (b.dataset.x === 'voz') { dictar(b); return; }
+    else if (b.dataset.x === 'voz') { menuVoz(b); return; }
     else if (b.dataset.x === 'mejora') { menuMejora(b); return; }
     marca();
   };
@@ -1075,6 +1075,12 @@ function guardar(cerrar) {
   if (!E || E.guardando) return;
   if (E.preparando) { E.alTerminar = { cerrar: cerrar }; toast('⏳ Preparando las fotos: se guarda solo al terminar'); return; }
   if (VOZ && VOZ.rec) { VOZ.alParar = function () { guardar(cerrar); }; pararGrabacion(); return; }   // se para la nota de voz, se añade y se guarda
+  if (E.transcribiendo) {   // ✍️ se espera al texto; con una segunda pulsación se guarda ya, solo con el audio
+    if (!E.alTerminar) { E.alTerminar = { cerrar: cerrar }; toast('⏳ Pasando la nota a texto: se guarda sola al terminar', 4000); return; }
+    if (!confirm('Aún se está pasando la nota a texto. ¿Guardar ya solo el audio? Podrás pasarla a texto después.')) return;
+    if (!E || E.guardando) return;   // ha terminado mientras se preguntaba
+    E.alTerminar = null;
+  }
   acabaDictado();
   var ed = E, e = leeEditor(), audios = ed.audios || [];
   var vacia = !plano(e) && !ed.fotos.length && !audios.length && (!e.titulo || e.titulo === ed.tituloPuesto);
