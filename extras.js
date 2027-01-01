@@ -37,7 +37,7 @@ function menuVoz(b) {
   if (REC) { pararVoz(); return; }
   var r = b.getBoundingClientRect(), m = document.createElement('div');
   m.className = 'sugs menuP'; m.style.cssText = 'position:fixed;left:' + Math.max(8, Math.min(r.left, innerWidth - 288)) + 'px;top:' + (r.bottom + 4) + 'px;right:auto;width:280px;z-index:30';
-  m.innerHTML = '<div data-v="grabar">🎙 Dictar a texto<br><small>Habla lo que quieras; lo escribe al terminar</small></div><div data-v="dictar">🎤 Dictar sobre la marcha<br><small>Para frases cortas</small></div>';
+  m.innerHTML = '<div data-v="grabar">🎙 Dictar a texto<br><small>Habla lo que quieras; lo escribe al terminar</small></div><div data-v="dictar">🎤 Escribir hablando<br><small>Va escribiendo mientras hablas; para frases cortas</small></div>';
   document.body.appendChild(m);
   m.onmousedown = function (ev) { ev.preventDefault(); };
   m.onclick = function (ev) { var o = ev.target.closest('[data-v]'); if (!o) return; m.remove(); if (o.dataset.v === 'grabar') empiezaGrabacion(true); else dictar(b); };
