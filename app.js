@@ -1076,8 +1076,8 @@ function guardar(cerrar) {
   if (E.preparando) { E.alTerminar = { cerrar: cerrar }; toast('⏳ Preparando las fotos: se guarda solo al terminar'); return; }
   if (VOZ && VOZ.rec) { VOZ.alParar = function () { guardar(cerrar); }; pararGrabacion(); return; }   // se para la nota de voz, se añade y se guarda
   if (E.transcribiendo) {   // ✍️ se espera al texto; con una segunda pulsación se guarda ya, solo con el audio
-    if (!E.alTerminar) { E.alTerminar = { cerrar: cerrar }; toast('⏳ Pasando la nota a texto: se guarda sola al terminar', 4000); return; }
-    if (!confirm('Aún se está pasando la nota a texto. ¿Guardar ya solo el audio? Podrás pasarla a texto después.')) return;
+    if (!E.alTerminar) { E.alTerminar = { cerrar: cerrar }; toast('⏳ Pasando el audio a texto: se guarda sola al terminar', 4000); return; }
+    if (!confirm('Aún se está pasando el audio a texto. ¿Guardar ya solo el audio? Podrás pasarlo a texto después.')) return;
     if (!E || E.guardando) return;   // ha terminado mientras se preguntaba
     E.alTerminar = null;
   }

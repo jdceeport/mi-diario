@@ -6,7 +6,7 @@ Web en https://jdceeport.github.io/mi-diario/ (instalable en el móvil y el PC).
 - Contraseña: la comprueba Supabase (`mt_diario_pin_*`, tabla `seguridad`, fila `diario`); 5 fallos = volver a entrar con Google.
 - Miniaturas de las fotos: Storage, bucket privado `diario` (AAAA/entrada/foto.jpg).
 - Fotos originales: Google Drive › Mi Diario › Fotos › AAAA, a través del Ayudante de Mis Tareas (`ayudante/Diario.gs` en mis-tareas). Mientras no se han subido esperan en el aparato (IndexedDB) y se reintentan solas.
-- Notas de voz a texto: la página manda el audio a Gemini con la clave que da la función «conocimientos» de Supabase (`acceso_gemini`, solo para el dueño). Si un modelo tarda (15 s y 1 s más por cada 10 s de nota), se pide también al siguiente y vale la primera respuesta. El audio se queda en la entrada.
+- «Dictar a texto» (y «Pasar a texto» en las notas de voz): la página manda el audio a Gemini con la clave que da la función «conocimientos» de Supabase (`acceso_gemini`, solo para el dueño). Si un modelo tarda (15 s y 1 s más por cada 10 s de nota), se pide también al siguiente y vale la primera respuesta. El audio se queda en la entrada.
 - Sin build: se edita directamente `index.html`, `app.js` (pantallas), `motor.js` (datos), `extras.js` y `estilos.css`. Al publicar, subir el `?v=` de lo cambiado en `index.html` y el número de `CACHE` en `sw.js`.
 
 ## Cómo se guardan y se traen los datos (`motor.js`)

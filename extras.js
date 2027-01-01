@@ -37,7 +37,7 @@ function menuVoz(b) {
   if (REC) { pararVoz(); return; }
   var r = b.getBoundingClientRect(), m = document.createElement('div');
   m.className = 'sugs menuP'; m.style.cssText = 'position:fixed;left:' + Math.max(8, Math.min(r.left, innerWidth - 288)) + 'px;top:' + (r.bottom + 4) + 'px;right:auto;width:280px;z-index:30';
-  m.innerHTML = '<div data-v="grabar">🎙 Grabar y pasar a texto<br><small>Habla lo que quieras; lo escribe al terminar</small></div><div data-v="dictar">🎤 Dictar sobre la marcha<br><small>Para frases cortas</small></div>';
+  m.innerHTML = '<div data-v="grabar">🎙 Dictar a texto<br><small>Habla lo que quieras; lo escribe al terminar</small></div><div data-v="dictar">🎤 Dictar sobre la marcha<br><small>Para frases cortas</small></div>';
   document.body.appendChild(m);
   m.onmousedown = function (ev) { ev.preventDefault(); };
   m.onclick = function (ev) { var o = ev.target.closest('[data-v]'); if (!o) return; m.remove(); if (o.dataset.v === 'grabar') empiezaGrabacion(true); else dictar(b); };
@@ -675,6 +675,8 @@ function panelTiempo(c) {
    Van en diario_fotos con mime audio/… y la duración en segundos en «ancho». No salen en fotos, mapa ni visor. */
 var VOZ = null;
 function durTxt(s) { s = Math.round(s || 0); return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
+/* Lo grabado con «Dictar a texto» se llama Dictado, para no confundirlo con una nota de voz; se sabe por el nombre del archivo */
+function tituloAudio(f) { return /^dictado-/.test(f.nombre || '') ? '✍️ Dictado' : '🎙 Nota de voz'; }
 function mimeGrab() {
   if (!window.MediaRecorder) return null;
   var ops = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'];
@@ -686,8 +688,8 @@ function pintaAudiosEditor() {
   var a = $('eAud'); if (!a) { c.insertAdjacentHTML('afterend', '<div id="eAud" class="audE"></div>'); a = $('eAud'); }
   var grabando = VOZ && VOZ.rec;
   a.innerHTML = (E.audios || []).map(function (f, i) {
-    return '<div class="aud"><button class="audPlay" data-ai="' + i + '" title="Escuchar">▶</button><span>🎙 Nota de voz · ' + durTxt(f.ancho) + (f._nueva ? ' <small>(nueva)</small>' : '') + '</span>' +
-      (f._pasando ? '<small class="audT">✍️ Pasando a texto… <span data-at="' + f.id + '"></span></small>' : '<button class="audB" data-ax="' + i + '" title="Gemini escucha la nota y la escribe en la entrada">✍️ Pasar a texto</button>') + '<button class="x" data-aq="' + i + '" title="Quitar la nota">✕</button></div>';
+    return '<div class="aud"><button class="audPlay" data-ai="' + i + '" title="Escuchar">▶</button><span>' + tituloAudio(f) + ' · ' + durTxt(f.ancho) + (f._nueva ? ' <small>(nueva)</small>' : '') + '</span>' +
+      (f._pasando ? '<small class="audT">✍️ Pasando a texto… <span data-at="' + f.id + '"></span></small>' : '<button class="audB" data-ax="' + i + '" title="Gemini escucha el audio y lo escribe en la entrada">✍️ Pasar a texto</button>') + '<button class="x" data-aq="' + i + '" title="Quitar la nota">✕</button></div>';
   }).join('') +
     '<button class="btn sec' + (grabando ? ' grabando' : '') + '" id="eGrab">' + (grabando ? '⏹ Parar · <b id="eGrabT">' + durTxt((Date.now() - VOZ.ini) / 1000) + '</b>' : '🎙 Nota de voz') + '</button>';
   var bv = $('bVoz'); if (bv && !REC) { bv.classList.toggle('grabando', !!grabando); bv.textContent = grabando ? '⏹' : '🎤'; bv.title = grabando ? 'Parar de grabar' : 'Hablar en vez de escribir'; }
@@ -726,11 +728,11 @@ function empiezaGrabacion(aTexto) {
       if (v.tirar || !trozos.length) { if (E === v.ed) pintaAudiosEditor(); if (v.alParar) v.alParar(); return; }
       var mime = (rec.mimeType || tipo || 'audio/webm').split(';')[0], ext = /mp4/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : 'webm';
       var blob = new Blob(trozos, { type: mime }), d = new Date(), seg = Math.max(1, Math.round((Date.now() - v.ini) / 1000));
-      var nom = 'nota-' + d.getFullYear() + ('0' + (d.getMonth() + 1)).slice(-2) + ('0' + d.getDate()).slice(-2) + '-' + ('0' + d.getHours()).slice(-2) + ('0' + d.getMinutes()).slice(-2) + '.' + ext;
+      var nom = (aTexto ? 'dictado-' : 'nota-') + d.getFullYear() + ('0' + (d.getMonth() + 1)).slice(-2) + ('0' + d.getDate()).slice(-2) + '-' + ('0' + d.getHours()).slice(-2) + ('0' + d.getMinutes()).slice(-2) + '.' + ext;
       var ed = v.ed; if (!ed || E !== ed) return;
       var nota = { id: uuid(), _nueva: true, _blob: blob, nombre: nom, mime: mime, ancho: seg, tam: blob.size };
       ed.audios.push(nota); cambiado(); pintaAudiosEditor();
-      if (aTexto) { toast('✍️ Pasando la nota a texto…'); pasarATexto(ed, nota); } else toast('🎙 Nota de voz de ' + durTxt(seg) + ' añadida');
+      if (aTexto) { toast('✍️ Pasando el dictado a texto…'); pasarATexto(ed, nota); } else toast('🎙 Nota de voz de ' + durTxt(seg) + ' añadida');
       if (v.alParar) v.alParar();
     };
     rec.start(1000);
@@ -826,7 +828,7 @@ function pasarATexto(ed, f) {
     clearInterval(reloj); f._pasando = false; ed.transcribiendo--;
     if (E !== ed) return;
     pintaAudiosEditor();
-    var aviso = fallo ? '⚠️ No la he pasado a texto: ' + fallo + '. La nota de voz sigue en la entrada; prueba luego con «✍️ Pasar a texto».' : '';
+    var aviso = fallo ? '⚠️ No lo he pasado a texto: ' + fallo + '. El audio sigue en la entrada; prueba luego con «✍️ Pasar a texto».' : '';
     if (!ed.transcribiendo && ed.alTerminar) { var cerrar = ed.alTerminar.cerrar; ed.alTerminar = null; guardar(cerrar); if (aviso) setTimeout(function () { toast(aviso, 8000); }, 1500); }
     else if (aviso) toast(aviso, 8000);
   });
@@ -839,7 +841,7 @@ function ponTranscrito(r, f) {
   parr.forEach(function (p, i) { if (i) pon('<br>'); pon(esc(p).replace(/\n/g, '<br>')); });
   cambiado();
   var antes = puestos.map(function (d) { return d.textContent; }).join('\n'), av = $('eTrD'); if (av) av.remove();
-  x.insertAdjacentHTML('afterend', '<div class="pend" id="eTrD" title="' + esc(r.modelo || '') + '">' + (r.entero ? '✍️ Nota pasada a texto en ' + r.seg + ' s. Repásala.' : '⚠️ Gemini ha cortado el texto antes del final: conserva el audio.') + '<button class="btn sec" id="trQ">↩️ Quitar el texto</button><button class="btn sec" id="trA">🗑️ Quitar el audio</button></div>');
+  x.insertAdjacentHTML('afterend', '<div class="pend" id="eTrD" title="' + esc(r.modelo || '') + '">' + (r.entero ? '✍️ Pasado a texto en ' + r.seg + ' s. Repásalo.' : '⚠️ Gemini ha cortado el texto antes del final: conserva el audio.') + '<button class="btn sec" id="trQ">↩️ Quitar el texto</button><button class="btn sec" id="trA">🗑️ Quitar el audio</button></div>');
   $('trQ').onclick = function () {
     if (puestos.map(function (d) { return d.isConnected ? d.textContent : ''; }).join('\n') !== antes && !confirm('Has retocado ese texto. ¿Quitarlo igualmente?')) return;
     puestos.forEach(function (d) { d.remove(); }); $('eTrD').remove(); cambiado();
@@ -859,7 +861,7 @@ function suenaAudio(f, boton) {
 }
 function audiosHtml(id) {
   var as = (D.audios || {})[id] || []; if (!as.length) return '';
-  return '<div class="audiosL">' + as.map(function (f, i) { return '<div class="aud"><button class="audPlay" data-la="' + i + '" title="Escuchar">▶</button><span>🎙 Nota de voz · ' + durTxt(f.ancho) + '</span></div>'; }).join('') + '</div>';
+  return '<div class="audiosL">' + as.map(function (f, i) { return '<div class="aud"><button class="audPlay" data-la="' + i + '" title="Escuchar">▶</button><span>' + tituloAudio(f) + ' · ' + durTxt(f.ancho) + '</span></div>'; }).join('') + '</div>';
 }
 function enlazaAudios(c, id) {
   var l = c.querySelector('.audiosL'); if (!l) return;
