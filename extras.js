@@ -759,34 +759,56 @@ function accesoGemini() {
     return (ACCESO_G = d.resultado);
   });
 }
-function transcribe(blob) {
+/* Escribir lo que se oye no necesita razonar: con poca «reflexión» contesta mucho antes */
+function pensarPoco(m) { return /^gemini-2\.5/.test(m) ? { thinkingBudget: 0 } : /^gemini-([3-9]|\d\d)/.test(m) ? { thinkingLevel: 'low' } : null; }
+var ESPERA_VOZ = 15000;   // si un modelo no ha contestado en este tiempo (y 1 s más por cada 10 s de nota), se pide también al siguiente
+/* Vale la primera respuesta que llegue. Al lento no se le corta al pedir al siguiente: en una nota larga puede acabar él antes */
+function transcribe(blob, seg) {
   if (!navigator.onLine) return Promise.reject(new Error('no hay conexión'));
   if (blob.size > MAX_VOZ) return Promise.reject(new Error('la nota es demasiado larga'));
   var mime = (blob.type || 'audio/webm').split(';')[0]; if (mime === 'audio/mp4') mime = 'audio/m4a';
   return Promise.all([accesoGemini(), aBase64(blob)]).then(function (x) {
-    var acc = x[0], modelos = acc.modelos && acc.modelos.length ? acc.modelos : ['gemini-2.5-flash'], ultimo = '';
-    var cuerpo = JSON.stringify({ contents: [{ parts: [{ inline_data: { mime_type: mime, data: x[1] } }, { text: ORDEN_VOZ }] }], generationConfig: { temperature: 0.2 } });
-    function prueba(i, intento) {
-      if (i >= modelos.length) throw new Error(/^429/.test(ultimo) ? 'has llegado al límite gratis de Gemini por ahora' : /^(0|50\d)/.test(ultimo) ? 'Gemini no responde ahora mismo' : ultimo || 'Gemini no responde');
-      var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 180000);
-      return fetch('https://generativelanguage.googleapis.com/v1beta/models/' + modelos[i] + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': acc.clave }, body: cuerpo, signal: ctl.signal })
-        .then(function (r) { return r.text().then(function (s) { return { st: r.status, t: s }; }); }, function (e) { return { st: 0, t: String(e && e.message || e) }; })
-        .then(function (r) {
-          clearTimeout(t);
-          var d = null; try { d = JSON.parse(r.t); } catch (e) {}
-          if (r.st === 200) {
-            var c = (d && d.candidates || [])[0] || {}, txt = ((c.content || {}).parts || []).filter(function (p) { return p.text && !p.thought; }).map(function (p) { return p.text; }).join('').trim();
-            if (txt) return { texto: txt, entero: !c.finishReason || c.finishReason === 'STOP' };
-            ultimo = 'Gemini no ha devuelto texto'; return prueba(i + 1, 0);
-          }
-          ultimo = r.st + ' ' + String(d && d.error && d.error.message || r.t).slice(0, 200);
-          if (r.st === 400 || r.st === 403) { ACCESO_G = null; throw new Error('Gemini dice: ' + ultimo); }
-          if (!navigator.onLine) throw new Error('se ha ido la conexión');
-          if ([500, 503, 504].indexOf(r.st) >= 0 && intento < 1) return new Promise(function (ok) { setTimeout(ok, 3000); }).then(function () { return prueba(i, intento + 1); });
-          return prueba(i + 1, 0);
-        });
+    var acc = x[0], modelos = acc.modelos && acc.modelos.length ? acc.modelos : ['gemini-2.5-flash'], ultimo = '', espera = ESPERA_VOZ + (seg || 0) * 100;
+    function pide(m, pensar) {
+      var gc = { temperature: 0.2 }; if (pensar) gc.thinkingConfig = pensar;
+      return JSON.stringify({ contents: [{ parts: [{ inline_data: { mime_type: mime, data: x[1] } }, { text: ORDEN_VOZ }] }], generationConfig: gc });
     }
-    return prueba(0, 0);
+    return new Promise(function (bien, mal) {
+      var sig = 0, vivas = 0, fin = false, reloj = null, ctls = [];
+      function acaba(f, v) { if (fin) return; fin = true; clearTimeout(reloj); f(v); ctls.forEach(function (c) { c.abort(); }); }
+      function lanza() {
+        clearTimeout(reloj); if (fin || sig >= modelos.length) return;
+        var m = modelos[sig++]; vivas++; if (sig < modelos.length) reloj = setTimeout(lanza, espera);
+        prueba(m, 0, pensarPoco(m));
+      }
+      function cae() {
+        vivas--; if (fin) return;
+        if (sig < modelos.length) lanza();
+        else if (!vivas) acaba(mal, new Error(/^429/.test(ultimo) ? 'has llegado al límite gratis de Gemini por ahora' : /^(0|50\d)/.test(ultimo) ? 'Gemini no responde ahora mismo' : ultimo || 'Gemini no responde'));
+      }
+      function prueba(m, intento, pensar) {
+        if (fin) return;
+        var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 180000); ctls.push(ctl);
+        fetch('https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': acc.clave }, body: pide(m, pensar), signal: ctl.signal })
+          .then(function (r) { return r.text().then(function (s) { return { st: r.status, t: s }; }); }).catch(function (e) { return { st: 0, t: String(e && e.message || e) }; })
+          .then(function (r) {
+            clearTimeout(t); if (fin) return;
+            var d = null; try { d = JSON.parse(r.t); } catch (e) {}
+            if (r.st === 200) {
+              var c = (d && d.candidates || [])[0] || {}, txt = ((c.content || {}).parts || []).filter(function (p) { return p.text && !p.thought; }).map(function (p) { return p.text; }).join('').trim();
+              if (txt) { acaba(bien, { texto: txt, entero: !c.finishReason || c.finishReason === 'STOP', modelo: m }); return; }
+              ultimo = 'Gemini no ha devuelto texto'; cae(); return;
+            }
+            ultimo = r.st + ' ' + String(d && d.error && d.error.message || r.t).slice(0, 200);
+            if (r.st === 400 && pensar && /think/i.test(ultimo)) { prueba(m, intento, null); return; }   // ese modelo no admite el ajuste
+            if (r.st === 400 || r.st === 403) { ACCESO_G = null; if (vivas > 1) cae(); else acaba(mal, new Error('Gemini dice: ' + ultimo)); return; }
+            if (!navigator.onLine) { acaba(mal, new Error('se ha ido la conexión')); return; }
+            if ([500, 503, 504].indexOf(r.st) >= 0 && intento < 1) { setTimeout(function () { prueba(m, intento + 1, pensar); }, 3000); return; }
+            cae();
+          });
+      }
+      lanza();
+    });
   });
 }
 function pasarATexto(ed, f) {
@@ -795,11 +817,11 @@ function pasarATexto(ed, f) {
   var ini = Date.now(), reloj = setInterval(function () { var t = document.querySelector('[data-at="' + f.id + '"]'); if (t) t.textContent = Math.round((Date.now() - ini) / 1000) + ' s'; }, 1000), fallo = '';
   pintaAudiosEditor();
   (f._blob ? Promise.resolve(f._blob) : cargaGrande(f).then(function (u) { if (!u) throw new Error('la nota aún no está en Drive'); return fetch(u).then(function (r) { return r.blob(); }); })).then(function (b) {
-    return transcribe(b.type ? b : new Blob([b], { type: f.mime }));
+    return transcribe(b.type ? b : new Blob([b], { type: f.mime }), f.ancho);
   }).then(function (r) {
     if (E !== ed) return;   // se ha descartado la entrada mientras tanto
     if (/^\[?sin voz\]?\.?$/i.test(r.texto)) throw new Error('no se oye a nadie hablar');
-    ponTranscrito(r, f);
+    r.seg = Math.max(1, Math.round((Date.now() - ini) / 1000)); ponTranscrito(r, f);
   }).catch(function (er) { fallo = er.message || String(er); console.warn('Pasar a texto:', er); }).then(function () {
     clearInterval(reloj); f._pasando = false; ed.transcribiendo--;
     if (E !== ed) return;
@@ -817,7 +839,7 @@ function ponTranscrito(r, f) {
   parr.forEach(function (p, i) { if (i) pon('<br>'); pon(esc(p).replace(/\n/g, '<br>')); });
   cambiado();
   var antes = puestos.map(function (d) { return d.textContent; }).join('\n'), av = $('eTrD'); if (av) av.remove();
-  x.insertAdjacentHTML('afterend', '<div class="pend" id="eTrD">' + (r.entero ? '✍️ Nota pasada a texto. Repásala.' : '⚠️ Gemini ha cortado el texto antes del final: conserva el audio.') + '<button class="btn sec" id="trQ">↩️ Quitar el texto</button><button class="btn sec" id="trA">🗑️ Quitar el audio</button></div>');
+  x.insertAdjacentHTML('afterend', '<div class="pend" id="eTrD" title="' + esc(r.modelo || '') + '">' + (r.entero ? '✍️ Nota pasada a texto en ' + r.seg + ' s. Repásala.' : '⚠️ Gemini ha cortado el texto antes del final: conserva el audio.') + '<button class="btn sec" id="trQ">↩️ Quitar el texto</button><button class="btn sec" id="trA">🗑️ Quitar el audio</button></div>');
   $('trQ').onclick = function () {
     if (puestos.map(function (d) { return d.isConnected ? d.textContent : ''; }).join('\n') !== antes && !confirm('Has retocado ese texto. ¿Quitarlo igualmente?')) return;
     puestos.forEach(function (d) { d.remove(); }); $('eTrD').remove(); cambiado();
